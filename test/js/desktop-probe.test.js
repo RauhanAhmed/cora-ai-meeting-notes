@@ -6,6 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createProbeRunner } = require('../../src/recording/desktop-probe');
 
+// macOS checks a new script the first time it runs, which can take seconds: allow for it.
 function fakeBin(t, body) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'probe-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -16,13 +17,13 @@ function fakeBin(t, body) {
 
 test('resolves the one JSON line the helper prints', async (t) => {
   const bin = fakeBin(t, `echo '{"ax":"ok","zoomMeeting":true,"slackHuddle":false}'`);
-  assert.deepEqual(await createProbeRunner({ bin })({ timeoutMs: 2000 }), { ax: 'ok', zoomMeeting: true, slackHuddle: false });
+  assert.deepEqual(await createProbeRunner({ bin })({ timeoutMs: 15000 }), { ax: 'ok', zoomMeeting: true, slackHuddle: false });
 });
 
 test('a non-zero exit, junk output, or a missing binary rejects', async (t) => {
-  await assert.rejects(createProbeRunner({ bin: fakeBin(t, 'exit 3') })({ timeoutMs: 2000 }));
-  await assert.rejects(createProbeRunner({ bin: fakeBin(t, 'echo nope') })({ timeoutMs: 2000 }), /no JSON/);
-  await assert.rejects(createProbeRunner({ bin: null })({ timeoutMs: 2000 }), /no speaker-watch/);
+  await assert.rejects(createProbeRunner({ bin: fakeBin(t, 'exit 3') })({ timeoutMs: 15000 }));
+  await assert.rejects(createProbeRunner({ bin: fakeBin(t, 'echo nope') })({ timeoutMs: 15000 }), /no JSON/);
+  await assert.rejects(createProbeRunner({ bin: null })({ timeoutMs: 15000 }), /no speaker-watch/);
 });
 
 test('a helper still running past the timeout is killed and rejects', async (t) => {
