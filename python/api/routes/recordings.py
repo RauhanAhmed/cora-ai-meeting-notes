@@ -4,6 +4,8 @@ import datetime as dt
 import json
 import re
 import time
+import traceback
+from pathlib import Path
 
 from api.router import route
 from diarization import atomic_json
@@ -318,10 +320,24 @@ def post_api_process_recording(req, path: str, body: dict) -> None:
     except Exception as exc:
         from api.processing_errors import classify
         status, payload = classify(exc)
-        print(f"[process-recording] failed: {type(exc).__name__} -> {payload['code']}", flush=True)
+        at = traceback.extract_tb(exc.__traceback__)[-1]  # where, never the message: it can quote a meeting
+        print(f"[process-recording] failed: {type(exc).__name__} at {Path(at.filename).name}:{at.lineno} -> {payload['code']}", flush=True)
+        _show_failure(str(body.get("id", "")), payload)
         return req.send_json(payload, status)
     finally:
         audio_pruning.trigger()  # every Processing queue job ends here, ok or not
+
+
+def _show_failure(rec_id: str, payload: dict) -> None:
+    """The pipeline stores its own failures; one from before it started would
+    otherwise leave the Recording looking merely unprocessed."""
+    try:
+        record = db.get_recording(rec_id) or db.get_recording_by_live_id(rec_id)
+        if record and payload["code"] != "busy" and not record.get("diarization") and record.get("status") != "failed":
+            db.set_processing_failure(record["id"], {"code": payload["code"], "message": payload["error"],
+                                                     "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")})
+    except Exception as exc:  # noqa: BLE001 - the answer to the queue matters more
+        print(f"[process-recording] failure not stored: {type(exc).__name__}", flush=True)
 
 
 def _process_recording(req, path: str, body: dict) -> None:

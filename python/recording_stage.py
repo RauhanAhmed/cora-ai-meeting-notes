@@ -18,7 +18,7 @@ CORE_LABELS = {
     "processing": "Processing…",
     "paused": "Paused",
     "failed": "Processing failed",
-    "needs_diarization": "Needs diarization",
+    "needs_diarization": "Not processed yet",
     "needs_speaker_confirmation": "Which speaker is you?",
     "ready": "Ready",
 }

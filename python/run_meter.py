@@ -234,7 +234,8 @@ class RunMeter:
 def start(**kwargs: Any) -> RunMeter:
     """A meter for the run starting now; stages are marked into it until stopped."""
     global _current
-    meter = RunMeter(call_live=_call_live or bool(kwargs.pop("call_live", False)), **kwargs)
+    live = bool(kwargs.pop("call_live", False))  # taken out first: `or` would leave it in kwargs during a Call
+    meter = RunMeter(call_live=_call_live or live, **kwargs)
     _current = meter
     return meter
 

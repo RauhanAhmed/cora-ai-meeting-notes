@@ -135,3 +135,10 @@ test('when the day file rolls over, the new file is prepared and old files are p
   assert.match(fs.readFileSync(path.join(dir, 'main-2026-11-10.log'), 'utf8'), /before midnight/);
   assert.match(fs.readFileSync(path.join(dir, 'main-2026-11-11.log'), 'utf8'), /after midnight/);
 });
+
+test('the local service\'s failures are kept, its chatter is not', () => {
+  const { isServiceFailure } = require('../../src/main-log');
+  assert.ok(isServiceFailure('[process-recording] failed: TypeError at run_meter.py:239 -> internal'));
+  assert.ok(isServiceFailure('  File "/x/server.py", line 3, in <module>'));
+  for (const line of ['[Local Pipeline] Romanization: {}', 'GET /api/dashboard 200', 'we failed to ship it']) assert.equal(isServiceFailure(line), false);
+});

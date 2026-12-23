@@ -231,3 +231,17 @@ def test_unreadable_audio_is_corrupted(tmp_path):
     bad.write_bytes(b"not audio at all")
     with pytest.raises(errors.CorruptedAudioError):
         audio.probe_duration(bad)
+
+
+def test_a_failure_before_the_pipeline_starts_is_shown_on_the_recording(monkeypatch, capsys):
+    from api.routes import recordings
+    stored = []
+    monkeypatch.setattr(recordings, "_process_recording", lambda *a: (_ for _ in ()).throw(TypeError("private words")))
+    monkeypatch.setattr(recordings.db, "get_recording", lambda i: None)
+    monkeypatch.setattr(recordings.db, "get_recording_by_live_id", lambda i: {"id": "r1", "diarization": {}, "status": None})
+    monkeypatch.setattr(recordings.db, "set_processing_failure", lambda i, f: stored.append((i, f["code"])))
+    sent = []
+    recordings.post_api_process_recording(types.SimpleNamespace(send_json=lambda b, s=200: sent.append(s)), "/api/process-recording", {"id": "meeting_x"})
+    out = capsys.readouterr().out
+    assert stored == [("r1", "internal")] and sent == [500]
+    assert "TypeError at " in out and "private words" not in out

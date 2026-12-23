@@ -23,7 +23,8 @@ const { createResourceSampler } = require('./main/app-resources');
 const { createBackendApi, createArchiveStep } = require('./recording/backend');
 const { buildInfoEnv } = require('./build-info');
 const os = require('os');
-const { createMainLog } = require('./main-log');
+const readline = require('readline');
+const { createMainLog, isServiceFailure } = require('./main-log');
 const { createExportFile } = require('./main/export-file');
 const { createMenuBar } = require('./main/menu-bar');
 const { resolveShellUrl } = require('./main/shell-page');
@@ -1034,6 +1035,10 @@ app.whenReady().then(async () => {
   pythonProcess = spawn(PYTHON_BIN, [PYTHON_SCRIPT, '--port', String(DASHBOARD_PORT)], { env: SERVER_ENV });
   pythonProcess.stdout.pipe(process.stdout);
   pythonProcess.stderr.pipe(process.stderr);
+  // An app opened from the Dock has nowhere to print: keep the service's failures in Cora's log.
+  for (const out of [pythonProcess.stdout, pythonProcess.stderr]) {
+    readline.createInterface({ input: out }).on('line', (line) => { if (isServiceFailure(line)) console.error('[service]', line.slice(0, 400)); });
+  }
 
   // The UI needs no browser permissions (mic/screen access is handled
   // natively by the capture binaries) beyond writing to the clipboard.

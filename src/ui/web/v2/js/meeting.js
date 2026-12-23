@@ -129,6 +129,7 @@ function versionRow(r){
 
 function processingBanner(r){
   if(r.analysis_stage === 'failed') return `<div class="error-box" role="alert">${esc(r.failure?.message || 'Processing did not finish.')} <button type="button" class="btn sm" data-retry="${esc(r.id)}">Retry</button></div>`;
+  if(r.analysis_stage === 'needs_diarization' && r.audio_url) return `<div class="block rec-actions"><span>This meeting is recorded but has no transcript or notes yet.</span> <button type="button" class="btn sm" data-retry="${esc(r.id)}">Process now</button></div>`;
   if(r.analysis_stage === 'processing') return '<p class="muted"><span class="spin"></span> Processing — the notes and transcript appear here when it finishes.</p>';
   if(r.continuation_status) return `<p class="muted"><span class="spin"></span> ${r.continuation_status === 'recording' ? 'Recording more audio for this meeting…' : 'Processing the added audio…'}</p>`;
   return '';

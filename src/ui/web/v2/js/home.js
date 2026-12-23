@@ -35,7 +35,8 @@ function statusCell(r){
   const progress = stage === 'processing' && p?.active ? `<div class="progress" role="progressbar" aria-valuenow="${Math.round(p.percent || 0)}" aria-valuemin="0" aria-valuemax="100" title="${esc(p.stage || '')}"><i style="width:${Math.min(100, Math.max(5, p.percent || 10))}%"></i></div>` : '';
   const cont = r.continuation_status ? `<div class="s">${r.continuation_status === 'recording' ? 'Recording more audio…' : 'Processing more audio…'}</div>` : '';
   const fail = stage === 'failed' ? `<div class="fail">${esc(r.failure?.message || 'Processing did not finish.')} <button type="button" class="btn sm" data-retry="${esc(r.id)}">Retry</button></div>` : '';
-  return `${pill}${progress}${cont}${fail}`;
+  const run = stage === 'needs_diarization' && r.audio_url ? ` <button type="button" class="btn sm" data-retry="${esc(r.id)}">Process</button>` : '';
+  return `${pill}${run}${progress}${cont}${fail}`;
 }
 
 const dayKey = value => (value ? new Date(value).toDateString() : '');

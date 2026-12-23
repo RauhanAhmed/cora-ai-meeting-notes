@@ -115,3 +115,11 @@ def test_model_load_s_without_load_spans(profile, expected):
     import usage_emitters
     assert usage_emitters._model_load_s([], profile) == expected
     assert usage_emitters._model_load_s([{"kind": "model_load", "duration_s": 3.24}, {"kind": "llm"}], profile) == 3.2
+
+
+def test_a_run_that_starts_during_a_call_starts(monkeypatch):
+    """An earlier Recording is processed while the next Call is live (this used to fail every such run)."""
+    monkeypatch.setattr(run_meter, "_call_live", True)
+    assert run_meter.finish(run_meter.start(queue_wait_s=1.0, call_live=False))["call_live"] is True
+    monkeypatch.setattr(run_meter, "_call_live", False)
+    assert run_meter.finish(run_meter.start(call_live=True))["call_live"] is True

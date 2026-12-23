@@ -94,4 +94,10 @@ function createMainLog({ logsDir, now = () => new Date(), fs = realFs, retention
   return { write, prune, attach, flush };
 }
 
-module.exports = { createMainLog, redact };
+// A line of the local service's output worth keeping: what failed and where.
+// Exception messages are left out (they can quote a meeting), except a crash at
+// startup, which has a bare `File "…", line N` trace.
+const isServiceFailure = (line) => /^\[[\w -]+\].*\b(failed|error|not (stored|recorded))\b/i.test(line)
+  || /^Traceback |^\s+File ".*", line \d+/.test(line);
+
+module.exports = { isServiceFailure, createMainLog, redact };
