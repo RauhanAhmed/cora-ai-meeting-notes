@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a self-contained Cora AI Meeting Notes.app + .dmg for Apple Silicon.
+# Build a self-contained Cora AI Meeting Notes.app + .dmg for one chip.
 #
 # The app ships its own relocatable CPython (uv-managed python-build-standalone)
 # with the locked dependencies, so users need neither a clone nor a venv.
@@ -10,7 +10,10 @@
 # so macOS permission grants survive updates; ad-hoc (with a warning) if it
 # hasn't been set up. Not notarized (no Apple Developer ID) — see docs/INSTALL.md.
 #
-# Options:  --team   new installs default to the Processing mode recommended for
+# Options:  --arch arm64|x64  chip to build for (default: this Mac's). An Apple
+#                    Silicon Mac builds x64 through Rosetta; an Intel Mac cannot
+#                    build arm64. `make release` builds both.
+#           --team   new installs default to the Processing mode recommended for
 #                    their Mac (processing.recommend: Local on 16 GB+, Cloud below;
 #                    only Cloud users paste the team's Gemini key). A team build
 #                    must carry the beta receiver (see "Beta receiver" below) or
@@ -22,13 +25,31 @@ cd "$(dirname "$0")/.."
 
 TEAM=0
 NO_TELEMETRY=0
-for arg in "$@"; do
+ARCH=""
+while [[ $# -gt 0 ]]; do
+  arg="$1"; shift
   case "$arg" in
+    --arch) ARCH="${1:-}"; [[ $# -gt 0 ]] && shift ;;
     --team) TEAM=1 ;;
     --no-telemetry) NO_TELEMETRY=1 ;;
     *) echo "unknown option: $arg" >&2; exit 1 ;;
   esac
 done
+
+HOST="$(uname -m)"
+[[ -n "$ARCH" ]] || ARCH="$([[ "$HOST" == arm64 ]] && echo arm64 || echo x64)"
+# The Intel download ends in .DMG: Cora 1.0.1 and older install the first asset
+# ending in lowercase ".dmg" whatever its chip, so an Intel ".dmg" could replace
+# an Apple Silicon app. macOS opens both the same way.
+case "$ARCH" in
+  arm64) MACH=arm64;  PACKED=dist/mac-arm64; DMG_SUFFIX=arm64.dmg;  LOCAL_ML="mlx.core, mlx_whisper, mlx_lm" ;;
+  x64)   MACH=x86_64; PACKED=dist/mac;       DMG_SUFFIX=x86_64.DMG; LOCAL_ML="ctranslate2, faster_whisper, llama_cpp" ;;
+  *) echo "unknown architecture: $ARCH (arm64 or x64)" >&2; exit 1 ;;
+esac
+if [[ "$HOST" != "$MACH" ]]; then
+  [[ "$MACH" == x86_64 ]] || { echo "an Intel Mac cannot build the Apple Silicon app" >&2; exit 1; }
+  arch -x86_64 /usr/bin/true 2>/dev/null || { echo "building for Intel needs Rosetta: softwareupdate --install-rosetta" >&2; exit 1; }
+fi
 
 # Beta receiver: a Team build must carry it, or its testers are invisible
 # (0.4.4, Nov 2026: a --team copy built without it queued 120 Usage events that
@@ -61,7 +82,7 @@ fi
 
 VERSION="$(node -p "require('./package.json').version")"
 PRODUCT="Cora AI Meeting Notes"
-RUNTIME="build/python-runtime"
+RUNTIME="build/$ARCH/python-runtime"
 SIGN_KC="$HOME/.cora-signing/cora-signing.keychain-db"
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 
@@ -76,43 +97,65 @@ else
   printf '         so users will have to re-grant macOS permissions after this update.\n' >&2
 fi
 
-say "Building native helpers"
-make build-native
+say "Building native helpers ($MACH)"
+make -B -j4 build-native SWIFT_ARCH="$MACH"  # -B: helpers left by a build for the other chip look up to date
 # Each helper must load on the oldest macOS the app claims (LSMinimumSystemVersion):
 # a helper linked without a deployment target aborts at load on an older macOS
 # with dyld "Symbol not found" (0.4.0 on the first teammate's Mac).
 MIN_OS="$(node -p "require('./package.json').build.mac.extendInfo.LSMinimumSystemVersion")"
 for helper in capture/dual-capture capture/live-engine capture/mic-watch capture/speaker-watch bin/mac-ocr; do
   minos="$(otool -l "$helper" | awk '/LC_BUILD_VERSION/{f=1} f && /minos/{print $2; exit}')"
+  [[ "$(lipo -archs "$helper")" == "$MACH" ]] || { echo "$helper is not a $MACH build" >&2; exit 1; }
   [[ "$minos" == "$MIN_OS" ]] || { echo "$helper is built for macOS $minos, not $MIN_OS (see Makefile MACOS_MIN)" >&2; exit 1; }
 done
 
 say "Building bundled ffmpeg"
-./scripts/build-ffmpeg.sh
+./scripts/build-ffmpeg.sh "$ARCH"
 
 say "Preparing bundled Python runtime"
-mkdir -p build
-uv export --frozen --no-dev --no-hashes --no-emit-project --extra cloud -o build/requirements.next.txt >/dev/null
-if [[ -x "$RUNTIME/bin/python3" ]] && cmp -s build/requirements.next.txt build/requirements.txt; then
+REQ="build/$ARCH/requirements.txt"
+mkdir -p "build/$ARCH"
+uv export --frozen --no-dev --no-hashes --no-emit-project --extra cloud -o "$REQ.next" >/dev/null
+# uv writes its own command line into the header; compare only the packages.
+if [[ -x "$RUNTIME/bin/python3" ]] && diff -q <(grep -v '^ *#' "$REQ.next") <(grep -v '^ *#' "$REQ" 2>/dev/null) >/dev/null; then
   echo "dependencies unchanged — reusing $RUNTIME"
-  rm build/requirements.next.txt
+  rm "$REQ.next"
 else
-  mv build/requirements.next.txt build/requirements.txt
-  uv python install 3.11 >/dev/null
-  PY="$(uv python find --python-preference only-managed 3.11)"
+  PYVER="cpython-3.11-macos-$([[ "$MACH" == arm64 ]] && echo aarch64 || echo x86_64)-none"
+  uv python install "$PYVER" >/dev/null
+  PY="$(uv python find --python-preference only-managed "$PYVER")"
   PYROOT="$(cd "$(dirname "$PY")/.." && pwd -P)"
-  rm -rf "$RUNTIME"
+  rm -rf "$RUNTIME" "$REQ"
   cp -R "$PYROOT" "$RUNTIME"
-  uv pip install --python "$RUNTIME/bin/python3" --break-system-packages --no-cache --quiet -r build/requirements.txt
+  # Prebuilt wheels only: a source build links this Mac's Homebrew libraries.
+  # Two have no Intel wheel and are compiled here to need nothing outside the app:
+  # cryptography (scripts/build-openssl.sh) and llama-cpp-python, for any Intel Mac
+  # that runs macOS 14 (all have AVX2), not just this one's CPU.
+  PIP=(uv pip install --python "$RUNTIME/bin/python3" --break-system-packages --no-cache --quiet --only-binary :all:)
+  if [[ "$ARCH" == x64 ]]; then
+    ./scripts/build-openssl.sh
+    rustup target add x86_64-apple-darwin >/dev/null 2>&1 || true
+    OPENSSL_DIR="$PWD/build/x64/openssl" OPENSSL_STATIC=1 OPENSSL_NO_VENDOR=1 MACOSX_DEPLOYMENT_TARGET=14.0 \
+      CARGO_BUILD_TARGET=x86_64-apple-darwin \
+      CMAKE_ARGS="-DCMAKE_OSX_ARCHITECTURES=x86_64 -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_METAL=OFF -DGGML_OPENMP=OFF -DLLAMA_OPENSSL=OFF" \
+      "${PIP[@]}" --no-binary cryptography --no-binary llama-cpp-python -r "$REQ.next"
+  else
+    "${PIP[@]}" -r "$REQ.next"
+  fi
   find "$RUNTIME" -name "__pycache__" -type d -prune -exec rm -rf {} +
   rm -rf "$RUNTIME"/lib/python3.11/{test,idlelib,tkinter,turtledemo} "$RUNTIME"/lib/python3.11/site-packages/*/tests
+  mv "$REQ.next" "$REQ"  # last, so a failed install is never reused
 fi
-"$RUNTIME/bin/python3" -c "import mlx.core, mlx_whisper, mlx_lm, numpy, requests, mcp; print('runtime imports OK')"
+"$RUNTIME/bin/python3" -c "import $LOCAL_ML, numpy, requests, mcp, google.genai, cryptography.hazmat.bindings._rust; print('runtime imports OK')"
+# Nothing in the runtime may need a library that only this Mac has.
+STRAY="$(find "$RUNTIME" -type f \( -name '*.so' -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' f; do
+  otool -L "$f" | tail -n +3 | awk '{print $1}' | grep -E '^/(opt|usr/local)/' | sed "s#^#$f needs #" || true; done)"
+[[ -z "$STRAY" ]] || { echo "the bundled runtime links libraries outside the app:" >&2; echo "$STRAY" >&2; exit 1; }
 
 say "Packaging the app"
-rm -rf dist
-CSC_IDENTITY_AUTO_DISCOVERY=false npx --no-install electron-builder --mac dir --arm64 -c.mac.identity=null >/dev/null
-APP="dist/mac-arm64/$PRODUCT.app"
+rm -rf "$PACKED"  # not all of dist/: it may hold the other chip's download
+CSC_IDENTITY_AUTO_DISCOVERY=false npx --no-install electron-builder --mac dir "--$ARCH" -c.mac.identity=null >/dev/null
+APP="$PACKED/$PRODUCT.app"
 [[ -d "$APP" ]] || { echo "electron-builder did not produce $APP"; exit 1; }
 
 if [[ $TEAM -eq 1 ]]; then
@@ -150,11 +193,11 @@ codesign --verify --deep --strict "$APP"
 codesign -dr - "$APP" 2>&1 | grep designated
 
 say "Creating DMG"
-DMG="dist/Cora-AI-Meeting-Notes-$VERSION-arm64.dmg"
+DMG="dist/Cora-AI-Meeting-Notes-$VERSION-$DMG_SUFFIX"
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 hdiutil create -quiet -volname "$PRODUCT" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
-shasum -a 256 "$DMG" | tee "$DMG.sha256"
+(cd dist && shasum -a 256 "$(basename "$DMG")" | tee "$(basename "$DMG").sha256")
 du -sh "$APP" "$DMG"

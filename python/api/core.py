@@ -89,6 +89,11 @@ LOCAL_LLM_MODELS = [
 ]
 
 
+def local_llm_models() -> list[dict[str, Any]]:
+    from pipeline import local_engine
+    return LOCAL_LLM_MODELS if local_engine.backend() == local_engine.MLX else local_engine.CPU_LLM_MODELS
+
+
 def _hf_cache_has(repo_id: str) -> bool:
     """Whether repo_id has real, usable weights cached locally — not just an
     empty/interrupted cache directory. See pipeline.config.model_ready."""
@@ -156,6 +161,7 @@ def available_models() -> dict[str, Any]:
     """What's already on disk vs. what would need a first-time download, so
     onboarding can show real state instead of guessing."""
     import local_meeting_pipeline
+    from pipeline import config, local_engine
     whisper_options = [
         {
             "id": str(model["path"]),
@@ -163,8 +169,11 @@ def available_models() -> dict[str, Any]:
             "already_downloaded": True,
             "tradeoff": model.get("tradeoff", "Local model configured in config.json (local_whisper_models)."),
         }
-        for model in local_meeting_pipeline.local_whisper_models()
+        for model in local_meeting_pipeline.local_whisper_models() if local_engine.runs_here(str(model["path"]))
     ]
+    if local_engine.backend() == local_engine.CPU:
+        return _models_payload(whisper_options + [{**m, "already_downloaded": _hf_cache_has(m["id"])}
+                                                  for m in local_engine.CPU_WHISPER_MODELS], config.resolve_llm_model())
     whisper_options.append({
         "id": "mlx-community/whisper-small-mlx",
         "label": "Public Whisper (small)",
@@ -189,14 +198,18 @@ def available_models() -> dict[str, Any]:
         "already_downloaded": _hf_cache_has("mlx-community/whisper-large-v3-mlx"),
         "tradeoff": "Full-size, non-fine-tuned 32-layer decoder (~3.2GB, fp16) — best general accuracy if your meetings aren't Hindi-English specific. Slower than the turbo or quantized options above; best on 32GB+ Macs.",
     })
+    return _models_payload(whisper_options, config.resolve_llm_model())
+
+
+def _models_payload(whisper_options: list[dict[str, Any]], selected_llm: str) -> dict[str, Any]:
     liquid_options = [
         {**model, "already_downloaded": _hf_cache_has(model["id"])}
-        for model in LOCAL_LLM_MODELS
+        for model in local_llm_models()
     ]
     return {
         "whisper_options": whisper_options,
         "liquid_options": liquid_options,
-        "selected_liquid_model": db.get_setting("liquid_model", LOCAL_LLM_MODELS[0]["id"]),
+        "selected_liquid_model": selected_llm,
         "note": "Download a model ahead of time from here, or from the startup prompt — otherwise it downloads automatically the first time you process a recording.",
     }
 

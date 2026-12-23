@@ -3,10 +3,11 @@ SWIFTC ?= swiftc
 # Deployment target must match LSMinimumSystemVersion in package.json: without it swiftc links
 # against the build Mac's OS and the helper aborts at load on any older macOS (dyld "Symbol not found").
 MACOS_MIN ?= 14.0
-SWIFT_FLAGS ?= -O -target arm64-apple-macos$(MACOS_MIN)
+SWIFT_ARCH ?= $(shell uname -m)
+SWIFT_FLAGS ?= -O -target $(SWIFT_ARCH)-apple-macos$(MACOS_MIN)
 NATIVE := capture/dual-capture capture/live-engine capture/mic-watch capture/speaker-watch bin/mac-ocr
 
-.PHONY: setup build-native dev lint test clean install-app app
+.PHONY: setup build-native dev lint test clean install-app app release
 
 setup:
 	./scripts/bootstrap.sh
@@ -32,6 +33,9 @@ dev: build-native
 
 app:  ## build a self-contained .app and .dmg in dist/
 	./scripts/build-app.sh
+
+release:  ## build the Apple Silicon and Intel downloads together (Apple Silicon Mac with Rosetta)
+	./scripts/build-release.sh
 
 install-app:  ## refresh the code inside /Applications/Cora.app (quit it first)
 	./scripts/install-app.sh

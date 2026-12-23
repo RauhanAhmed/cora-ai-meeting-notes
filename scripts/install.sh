@@ -45,7 +45,14 @@ done
 
 # --- preflight ---------------------------------------------------------
 [[ "$(uname -s)" == "Darwin" ]] || die "Cora is a macOS app."
-[[ "$(uname -m)" == "arm64" ]]  || die "Cora needs Apple Silicon (M1 or later); this Mac is $(uname -m)."
+# The Mac's chip, not the shell's: a Terminal running under Rosetta says x86_64.
+if [[ "$(uname -m)" == "arm64" || "$(sysctl -n hw.optional.arm64 2>/dev/null)" == "1" ]]; then
+  CHIP="Apple Silicon"; SUFFIX="arm64.dmg"
+elif [[ "$(uname -m)" == "x86_64" ]]; then
+  CHIP="Intel"; SUFFIX="x86_64.DMG"
+else
+  die "Cora does not support this Mac's processor ($(uname -m))."
+fi
 major="$(sw_vers -productVersion | cut -d. -f1)"
 [[ "$major" -ge 14 ]] || die "Cora needs macOS 14 (Sonoma) or newer; this is $(sw_vers -productVersion)."
 for tool in curl shasum hdiutil ditto xattr; do
@@ -61,7 +68,7 @@ if [[ -z "$VERSION" ]]; then
 fi
 [[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.]+)?$ ]] || die "unexpected version string: $VERSION"
 NUM="${VERSION#v}"
-DMG="Cora-AI-Meeting-Notes-${NUM}-arm64.dmg"
+DMG="Cora-AI-Meeting-Notes-${NUM}-${SUFFIX}"
 BASE="https://github.com/$REPO/releases/download/$VERSION"
 
 if [[ -z "$DEST" ]]; then
@@ -70,7 +77,7 @@ fi
 TARGET="$DEST/$APP_NAME.app"
 
 say "Plan"
-echo "  release : $VERSION ($DMG)"
+echo "  release : $VERSION for $CHIP ($DMG)"
 echo "  from    : $BASE/"
 echo "  install : $TARGET"
 [[ $DRY -eq 1 ]] && { echo "  dry run : nothing will be downloaded or changed"; exit 0; }
@@ -85,7 +92,10 @@ mnt="$work/mnt"
 cleanup() { hdiutil detach "$mnt" -quiet 2>/dev/null || true; rm -rf "$work"; }
 trap cleanup EXIT
 
-say "Downloading $DMG (about 650 MB)"
+if [[ "$CHIP" == "Intel" ]] && ! curl -fsSLI --proto '=https' --tlsv1.2 -o /dev/null "$BASE/$DMG.sha256"; then
+  die "$VERSION has no Intel download (or github.com is unreachable). Intel Macs need a release that includes $DMG."
+fi
+say "Downloading $DMG (several hundred MB)"
 progress="-sS"; [[ -t 1 ]] && progress="--progress-bar"   # a bar only in a real terminal; it floods logs otherwise
 curl -fL --proto '=https' --tlsv1.2 "$progress" -o "$work/$DMG" "$BASE/$DMG" || die "download failed: $BASE/$DMG"
 curl -fsSL --proto '=https' --tlsv1.2 -o "$work/$DMG.sha256" "$BASE/$DMG.sha256" \

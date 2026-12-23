@@ -12,7 +12,7 @@ downloaded, else kept as a gap; every segment carries `engine` ("gemini",
 "openai_compatible", "local" or "gap"), so the substitution is never quiet.
 
 Engines:
-  local              on-device MLX Whisper in pause-bounded chunks
+  local              on-device Whisper in pause-bounded chunks (MLX; CTranslate2 on Intel)
   gemini             Gemini audio, multi-minute windows (pipeline/gemini_asr.py)
   openai_compatible  POST {base_url}/audio/transcriptions on the profile's
                      OpenAI-compatible endpoint (OpenAI, Groq, a local server)
@@ -155,19 +155,14 @@ class MlxWhisper:
                  "end": _to_original_time(float(seg.get("end", 0.0)), mapping)} for seg in result.get("segments", [])]
 
 
-def _mlx_installed() -> bool:
-    import importlib.util
-    return importlib.util.find_spec("mlx_whisper") is not None
-
-
 def local_fallback(speech: list[tuple[float, float]], hints: dict[str, Any]
                    ) -> Optional[Callable[[Path, float, float], Segments]]:
     """fallback(audio, start, end) for windowed.transcribe_windows: local MLX
     Whisper over this recording's speech stretches inside [start, end],
     segments in absolute times. None when no local model is downloaded (team
-    builds on Gemini ship none) or MLX isn't installed."""
-    from . import config
-    if not (_mlx_installed() and config.model_ready(config.resolve_whisper_model())):
+    builds on Gemini ship none) or the engine isn't installed."""
+    from . import config, local_engine
+    if not (local_engine.installed() and config.model_ready(config.resolve_whisper_model())):
         return None
 
     def fallback(audio: Path, start: float, end: float) -> Segments:

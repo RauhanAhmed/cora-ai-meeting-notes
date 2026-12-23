@@ -22,8 +22,8 @@ def levels(rec):
     (18, "arm64", "local_light", {"local_light": "recommended", "local_thorough": "warn", "cloud": "ok"}),
     (24, "arm64", "local_thorough", {"local_light": "ok", "local_thorough": "recommended", "cloud": "ok"}),
     (64, "arm64", "local_thorough", {"local_light": "ok", "local_thorough": "recommended", "cloud": "ok"}),
-    (64, "x86_64", "cloud", {"local_light": "blocked", "local_thorough": "blocked", "cloud": "recommended"}),
-    (8, "x86_64", "cloud", {"local_light": "blocked", "local_thorough": "blocked", "cloud": "recommended"}),
+    (64, "x86_64", "cloud", {"local_light": "ok", "local_thorough": "blocked", "cloud": "recommended"}),
+    (8, "x86_64", "cloud", {"local_light": "warn", "local_thorough": "blocked", "cloud": "recommended"}),
 ])
 def test_the_rule_table(gb, arch, recommended, expected):
     rec = processing.recommend(hw(gb, arch), lockdown=False)

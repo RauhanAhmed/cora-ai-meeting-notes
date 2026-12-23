@@ -23,9 +23,10 @@ from typing import Any, Callable, Optional
 
 import ai_trace
 import policy
+from . import local_engine
 from .errors import ProviderAuthError, ProviderNotConfiguredError, from_provider
 
-LOCAL_DEFAULT = "mlx-community/Qwen3-4B-Instruct-2507-4bit"
+LOCAL_DEFAULT = local_engine.LLM_DEFAULT[local_engine.backend()]
 ANTHROPIC_DEFAULT = "claude-sonnet-5-5"
 GEMINI_DEFAULTS = {"vertex": "gemini-3.8-flash", "ai_studio": "gemini-3.7-flash"}
 # OpenAI-compatible preset -> (default base URL, default model). Every one is
@@ -158,8 +159,8 @@ def text_model(profile: dict[str, Any], *, connection: Optional[dict[str, Any]] 
 
 def _saved(preset: str) -> dict[str, Any]:
     if preset == "local_mlx":
-        import db
-        return {"model": db.get_setting("liquid_model", "")}
+        from .config import resolve_llm_model
+        return {"model": resolve_llm_model()}
     import credentials
     return credentials.provider_settings(preset)
 
@@ -167,6 +168,8 @@ def _saved(preset: str) -> dict[str, Any]:
 def _adapter(preset: str, model: str, settings: dict[str, Any]) -> Any:
     kind = provider_of(preset)
     if kind == "local_mlx":
+        if local_engine.backend() == local_engine.CPU:
+            return local_engine.LlamaText(model if local_engine.runs_here(model) else LOCAL_DEFAULT)
         return MlxText(model)
     if kind == "anthropic":
         return AnthropicText(model, settings.get("api_key") or "")

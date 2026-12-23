@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-shot setup for a fresh Apple Silicon Mac. Safe to re-run.
+# One-shot setup for a fresh Mac. Safe to re-run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -8,7 +8,6 @@ die() { printf '\033[31mError:\033[0m %s\n' "$*" >&2; exit 1; }
 
 say "Checking platform"
 [[ "$(uname -s)" == "Darwin" ]] || die "Cora runs on macOS only."
-[[ "$(uname -m)" == "arm64" ]] || die "Cora needs Apple Silicon (MLX requires Metal)."
 major=$(sw_vers -productVersion | cut -d. -f1)
 (( major >= 14 )) || die "macOS 14 (Sonoma) or newer is required (found $(sw_vers -productVersion))."
 xcode-select -p >/dev/null 2>&1 || die "Install the Xcode Command Line Tools first: xcode-select --install"
@@ -23,7 +22,14 @@ for tool in ffmpeg node uv; do
 done
 
 say "Installing Python dependencies (uv, from uv.lock)"
-uv sync --frozen --all-extras
+if [[ "$(uname -m)" == "arm64" ]]; then
+  uv sync --frozen --all-extras
+else
+  # cryptography has no Intel wheel; build it against our own OpenSSL, as the app does.
+  command -v cargo >/dev/null || { say "Installing rust"; brew install rust; }
+  ./scripts/build-openssl.sh
+  OPENSSL_DIR="$PWD/build/x64/openssl" OPENSSL_STATIC=1 uv sync --frozen --all-extras
+fi
 
 say "Installing Node dependencies (from package-lock.json)"
 npm ci

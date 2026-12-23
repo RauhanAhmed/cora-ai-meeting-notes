@@ -241,6 +241,7 @@ const updaterStore = {
 const updater = createUpdater({
   currentVersion: app.getVersion(),
   checkUrl: UPDATE_CHECK_URL,
+  arch: app.runningUnderARM64Translation ? 'arm64' : process.arch,
   fetch: (...args) => globalThis.fetch(...args),
   clock,
   isBusy: updateBusyReason,
@@ -556,12 +557,16 @@ handleTrusted('get-live-status', () => recording.state().live);
 recording.on('level', (levels) => {
   // Disposable, moment-to-moment UI state — straight to the renderer over
   // IPC, never through the DB or an HTTP round trip.
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('audio-level', levels);
-  }
-  if (floaterWindow && !floaterWindow.isDestroyed() && floaterWindow.isVisible()) {
-    floaterWindow.webContents.send('audio-level', levels);
-  }
+  // A window can go away between the check and the send; a meter update must
+  // never take the recording down with it.
+  try {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+      mainWindow.webContents.send('audio-level', levels);
+    }
+    if (floaterWindow && !floaterWindow.isDestroyed() && !floaterWindow.webContents.isDestroyed() && floaterWindow.isVisible()) {
+      floaterWindow.webContents.send('audio-level', levels);
+    }
+  } catch { /* the window closed mid-send */ }
 });
 
 processingQueue.on('job', (job) => {

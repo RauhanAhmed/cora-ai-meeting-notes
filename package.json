@@ -51,14 +51,14 @@
     ],
     "extraResources": [
       {
-        "from": "build/python-runtime",
+        "from": "build/${arch}/python-runtime",
         "to": "python-runtime",
         "filter": [
           "**/*"
         ]
       },
       {
-        "from": "build/ffmpeg/bin",
+        "from": "build/${arch}/ffmpeg/bin",
         "to": "ffmpeg/bin"
       }
     ]

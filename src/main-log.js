@@ -84,7 +84,10 @@ function createMainLog({ logsDir, now = () => new Date(), fs = realFs, retention
     if (proc && proc.on) proc.on('exit', flush);
     for (const level of ['log', 'warn', 'error']) {
       const orig = con[level].bind(con);
-      con[level] = (...args) => { write(level, args); orig(...args); };
+      con[level] = (...args) => {
+        write(level, args);
+        try { orig(...args); } catch { /* ignore EIO/EPIPE */ }
+      };
     }
   }
 

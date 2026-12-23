@@ -5,13 +5,16 @@ description = "Cora AI Meeting Notes: local-first meeting memory for macOS: capt
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
-# Apple Silicon only — mlx/mlx-whisper/mlx-lm require Metal.
+# Local models: MLX on Apple Silicon (needs Metal), CTranslate2 (faster-whisper) on
+# Intel. The markers keep one lockfile for both; see docs/INTEL.md.
 # System dependency (not pip-installable): `brew install ffmpeg`.
 dependencies = [
-    "mlx>=0.32",
-    "mlx-metal>=0.32",
-    "mlx-whisper>=0.4",
-    "mlx-lm>=0.31",
+    "mlx>=0.32; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx-metal>=0.32; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx-whisper>=0.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "mlx-lm>=0.31; sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "faster-whisper>=1.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "llama-cpp-python>=0.3.38; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "numpy>=2.2",
     "json-repair>=0.63",
     "requests>=2.32",
@@ -28,13 +31,19 @@ cloud = [
 # Langfuse tracing (opt-in, bring your own project keys).
 tracing = ["langfuse>=4.15"]
 # Model conversion and dataset tools in tools/.
-tools = ["huggingface_hub>=1.3", "torch>=2.4", "tqdm>=4.66", "jiwer>=4.0"]
+tools = ["huggingface_hub>=1.3", "torch>=2.4; sys_platform != 'darwin' or platform_machine == 'arm64'", "tqdm>=4.66", "jiwer>=4.0"]
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]
 
 [tool.uv]
 package = false
+# Every locked package must have a prebuilt wheel for both Macs: a source build
+# links this machine's Homebrew libraries and breaks on everyone else's.
+required-environments = [
+    "sys_platform == 'darwin' and platform_machine == 'arm64'",
+    "sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]
 
 [tool.ruff]
 line-length = 120

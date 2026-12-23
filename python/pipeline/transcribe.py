@@ -9,6 +9,7 @@ from typing import Any, Callable, Optional
 
 import ai_trace
 from .audio import extract_clip
+from . import local_engine
 from .config import resolve_whisper_model
 
 
@@ -49,18 +50,21 @@ def transcribe_local_mlx(audio_path: Path, prompt: str = "") -> dict[str, Any]:
     explicit thresholds below just make the trigger conditions visible
     rather than relying on library defaults silently applying.
     """
-    import mlx_whisper
-
     model_id = resolve_whisper_model()
+    on_cpu = local_engine.backend() == local_engine.CPU  # Intel: same rules, CTranslate2 instead of MLX
+    if not on_cpu:
+        import mlx_whisper
     decode_params = dict(language="en", condition_on_previous_text=False, temperature=(0.0, 0.2, 0.4),
                          compression_ratio_threshold=2.4, logprob_threshold=-1.0, no_speech_threshold=0.5,
                          word_timestamps=False)
-    _preload_whisper(model_id)
+    if not on_cpu:
+        _preload_whisper(model_id)
     audio_info = ai_trace.file_fingerprint(audio_path)
-    with ai_trace.span("transcription", "whisper.local_pipeline", provider="mlx", model=model_id,
+    with ai_trace.span("transcription", "whisper.local_pipeline", provider="ctranslate2" if on_cpu else "mlx", model=model_id,
                        input={"audio": audio_info, "initial_prompt": prompt}, params=decode_params,
                        prompt_template=prompt) as trace:
-        result = _whisper_transcribe(mlx_whisper, audio_path, prompt, model_id)
+        result = (local_engine.transcribe_cpu(audio_path, prompt, model_id) if on_cpu
+                  else _whisper_transcribe(mlx_whisper, audio_path, prompt, model_id))
         trace.set_output(_whisper_trace_output(result), audio_s=audio_info.get("duration_s"),
                          segments=len(result.get("segments", [])))
     for seg in result.get("segments", []):

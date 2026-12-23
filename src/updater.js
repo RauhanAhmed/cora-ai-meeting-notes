@@ -64,11 +64,15 @@ const IDLE_POLL_MS = 15 * 1000;
 
 // The dmg and its published checksum from a GitHub release; a release
 // without a checksum is never offered (same rule as scripts/install.sh).
-function releaseFrom(body) {
+// Each release carries one disk image per chip. The Intel one ends in ".DMG"
+// (see scripts/build-app.sh): updaters up to 1.0.1 took the first ".dmg".
+const DMG_FOR = { arm64: /-arm64\.dmg$/, x64: /-x86_64\.DMG$/ };
+
+function releaseFrom(body, arch) {
   const tag = body && typeof body.tag_name === 'string' ? body.tag_name : '';
   if (!tag) return null;
   const assets = Array.isArray(body.assets) ? body.assets : [];
-  const dmg = assets.find((a) => a && /\.dmg$/.test(a.name || ''));
+  const dmg = DMG_FOR[arch] && assets.find((a) => a && DMG_FOR[arch].test(a.name || ''));
   const sha = dmg && assets.find((a) => a && a.name === `${dmg.name}.sha256`);
   if (!dmg || !sha) return null;
   return {
@@ -83,6 +87,7 @@ function releaseFrom(body) {
 function createUpdater({
   currentVersion, checkUrl, fetch, clock, isBusy = () => null, install, emitEvent = async () => {},
   log = () => {}, remoteConfig = async () => ({}), relaunch = () => {}, store = null,
+  arch = process.arch, // the Mac's chip, not the build's: Intel Cora on Apple Silicon moves to the native one
 }) {
   const events = new EventEmitter();
   let release = null;
@@ -174,7 +179,7 @@ function createUpdater({
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Cora/${currentVersion}` },
     });
     if (!res.ok) throw new Error(`release check failed (${res.status})`);
-    return releaseFrom(await res.json());
+    return releaseFrom(await res.json(), arch);
   }
 
   // One check; never throws. A failed check keeps whatever was known.
@@ -189,7 +194,7 @@ function createUpdater({
       log(`update check failed: ${err && err.message}`);
       return state();
     }
-    if (!latest) log('latest release has no dmg with a published .sha256; not offered');
+    if (!latest) log(`latest release has no ${arch} dmg with a published .sha256; not offered`);
     release = latest && compareVersions(latest.version, currentVersion) > 0 ? latest : null;
     if (release && announced !== release.version) {
       announced = release.version;

@@ -49,15 +49,12 @@ async function stubReleaseServer(tag = 'v0.4.0') {
   const server = http.createServer((req, res) => {
     srv.requests += 1;
     const num = srv.tag.replace(/^v/, '');
-    const dmg = `Cora-AI-Meeting-Notes-${num}-arm64.dmg`;
+    const dmgs = srv.dmgs || [`Cora-AI-Meeting-Notes-${num}-x86_64.DMG`, `Cora-AI-Meeting-Notes-${num}-arm64.dmg`];
     const base = `https://github.com/mkdsrt10/cora-ai-meeting-notes/releases/download/${srv.tag}`;
     res.writeHead(srv.status, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       tag_name: srv.tag,
-      assets: [
-        { name: dmg, browser_download_url: `${base}/${dmg}` },
-        { name: `${dmg}.sha256`, browser_download_url: `${base}/${dmg}.sha256` },
-      ],
+      assets: dmgs.flatMap((dmg) => [dmg, `${dmg}.sha256`]).map((name) => ({ name, browser_download_url: `${base}/${name}` })),
     }));
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -73,7 +70,7 @@ function memoryStore(initial = {}) {
   return { data, get: (key) => data[key], set: (key, value) => { data[key] = value; } };
 }
 
-async function rig(t, { currentVersion = '0.3.3', tag = 'v0.4.0', config = {}, clock = fakeClock(), store } = {}) {
+async function rig(t, { currentVersion = '0.3.3', tag = 'v0.4.0', config = {}, clock = fakeClock(), store, arch = 'arm64' } = {}) {
   const release = await stubReleaseServer(tag);
   t.after(() => release.close());
   const events = [];
@@ -90,6 +87,7 @@ async function rig(t, { currentVersion = '0.3.3', tag = 'v0.4.0', config = {}, c
   r.updater = createUpdater({
     currentVersion,
     checkUrl: release.url,
+    arch,
     fetch: globalThis.fetch,
     clock,
     isBusy: () => r.busy,
@@ -124,6 +122,30 @@ test('a newer release is offered once, with update_available reported', async (t
   assert.equal(s.error, null);
   await r.updater.check();
   assert.deepEqual(r.events, [{ name: 'update_available', payload: { from_version: '0.3.9', to_version: '0.3.10' } }]);
+});
+
+test('each Mac is offered the download for its own chip', async (t) => {
+  for (const [arch, name] of [['arm64', /-arm64\.dmg$/], ['x64', /-x86_64\.DMG$/]]) {
+    const r = await rig(t, { currentVersion: '0.3.9', tag: 'v0.3.10', arch });
+    await r.updater.check();
+    assert.equal((await r.updater.update()).ok, true);
+    assert.match(r.installs[0].dmgUrl, name);
+    assert.equal(r.installs[0].sha256Url, `${r.installs[0].dmgUrl}.sha256`);
+  }
+});
+
+test('a release without a download for this chip is not offered', async (t) => {
+  const r = await rig(t, { currentVersion: '0.3.9', tag: 'v0.3.10', arch: 'x64' });
+  r.release.dmgs = ['Cora-AI-Meeting-Notes-0.3.10-arm64.dmg'];
+  await r.updater.check();
+  assert.equal(r.updater.state().available, false);
+});
+
+test('Cora 1.0.1 and older, which take the first ".dmg", cannot pick the Intel download', () => {
+  const build = require('node:fs').readFileSync(require('node:path').join(__dirname, '../../scripts/build-app.sh'), 'utf8');
+  const suffixes = [...build.matchAll(/DMG_SUFFIX=(\S+?);/g)].map((m) => m[1]);
+  assert.deepEqual(suffixes.filter((s) => /\.dmg$/.test(s)), ['arm64.dmg']);
+  assert.equal(suffixes.length, 2);
 });
 
 test('the same or an older release offers nothing', async (t) => {
