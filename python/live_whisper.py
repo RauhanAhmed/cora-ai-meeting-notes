@@ -242,7 +242,8 @@ def _stdin_chunks(stdin):
 
 
 def run(track: str, chunks, recognize_factory: Callable[[], Callable], model: str,
-        emit: Callable[[str, dict], None] = emit_line, realtime: bool = False) -> int:
+        emit: Callable[[str, dict], None] = emit_line, realtime: bool = False,
+        live: Optional[type] = None, engine_name: str = ENGINE) -> int:
     # The reader starts before the model loads (several seconds): audio from
     # the start of the call queues here instead of backing up in dual-capture,
     # which drops a backlog over 3 s. The first captions are late, not lost.
@@ -265,8 +266,8 @@ def run(track: str, chunks, recognize_factory: Callable[[], Callable], model: st
     except Exception as exc:
         emit("LIVE_ERROR", {"track": track, "code": "model_load_failed_" + type(exc).__name__.lower()[:40]})
         return 3
-    emit("LIVE_ENGINE", {"track": track, "engine": ENGINE, "model": model})
-    engine = WhisperLive(track, recognize, emit)
+    emit("LIVE_ENGINE", {"track": track, "engine": engine_name, "model": model})
+    engine = (live or WhisperLive)(track, recognize, emit)
     # Each chunk carries its arrival time, so a decode slower than real time
     # shows up as lag_ms and the engine skips partials to catch up.
     try:

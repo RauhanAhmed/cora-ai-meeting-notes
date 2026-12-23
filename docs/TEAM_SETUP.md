@@ -9,7 +9,7 @@ preferred choice: nothing leaves your laptop, no key needed) when it has the mem
 ## Before you start
 
 - A Mac on macOS 14 Sonoma or newer, Apple Silicon or Intel (the install command picks the right build).
-  On Intel, **Cloud** is recommended: local notes work but take several minutes per call.
+  On Intel, **Cloud** is recommended: local notes work but take far longer than the call itself.
 - Memory: 16 GB or more is recommended. On an 8 GB Mac use **Cloud** (Cora recommends it there);
   Local processing may be slow or fail on long calls. Check: Apple menu › About This Mac › Memory.
 - For Cloud only: the team's Gemini API key, shared with you through the password manager (never

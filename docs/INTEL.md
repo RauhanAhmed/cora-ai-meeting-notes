@@ -6,10 +6,11 @@ runs the models, because MLX only supports Apple Silicon.
 | | Apple Silicon | Intel |
 |---|---|---|
 | Speech to text | compact models through transcribe.cpp (Metal), or any MLX Whisper checkpoint | the same compact models through transcribe.cpp (CPU, AVX2) |
-| Notes, names, romanization | MLX (Qwen3 4B and others) | llama.cpp with the same Qwen3 4B; several minutes for a long call |
+| Notes, names, romanization | MLX (Qwen3 4B and others) | llama.cpp with the same Qwen3 4B; far slower than the call itself, so connect an AI provider for notes |
+| Multilingual live captions on this Mac, with Hindi | yes, 16 GB+ | yes, 16 GB+ (about two thirds of a core) |
 | Hinglish live captions on this Mac | yes, 16 GB+ | no (MLX only) |
 | Local · Thorough | yes | no; Local · Light or Cloud |
-| Recommended mode | by memory | Cloud |
+| Recommended mode | by memory | Cloud, with whichever provider you connect |
 
 `python/pipeline/local_engine.py` is the only place that decides which engine a model needs. A saved model
 that cannot run on this chip (a restored backup, Migration Assistant) falls back to the default.

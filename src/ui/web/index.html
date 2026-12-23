@@ -188,8 +188,13 @@
       <div id="onboardingLowRam"></div>
       <div id="onboardingModeCards" class="onboarding-checklist mode-cards"></div>
       <div id="onboardingCloudKey" class="permission-row" hidden>
-        <div><strong>Cloud needs a Google Gemini key</strong><small class="muted">Paste the key you were given (or your own). It is kept in the macOS Keychain.</small></div>
-        <button type="button" class="button secondary small" id="onboardingCloudKeyBtn">Add Gemini key</button>
+        <div><strong>Connect your AI provider</strong><small class="muted" id="onboardingCloudStatus">Paste the key you were given (or your own). It is kept in the macOS Keychain.</small></div>
+        <select class="recording-select" id="onboardingCloudProvider" aria-label="AI provider">
+          <option value="gemini">Google Gemini</option><option value="groq">Groq</option><option value="openai">OpenAI</option>
+          <option value="anthropic">Anthropic</option><option value="openrouter">OpenRouter</option>
+        </select>
+        <input class="auth-input" type="password" id="onboardingCloudKeyInput" placeholder="API key" autocomplete="off" aria-label="API key" hidden>
+        <button type="button" class="button secondary small" id="onboardingCloudKeyBtn">Add key</button>
       </div>
       <div id="onboardingProcessing" class="processing-controls"></div>
       <div id="onboardingLocalModels" hidden>

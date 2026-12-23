@@ -149,7 +149,8 @@ async function resolveLive(live) {
   return helper ? { mode, helper } : { mode: 'off', helper: null };
 }
 
-const LIVE_MODES = new Set(['on_device', 'on_device_hinglish', 'cloud_vertex']);
+const LIVE_SETTING_MS = 3000;
+const LIVE_MODES = new Set(['on_device', 'on_device_multilingual', 'on_device_hinglish', 'cloud_vertex']);
 
 function createRecordingSession({ startHelper, api, clock, queue, people = {}, microphone = null, live: liveAdapter = null, newRecordingId = recordingIdAt, permissions = {}, resources = null }) {
   const events = new EventEmitter();
@@ -343,7 +344,11 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
 
   // The live setting is known for this chunk: open the Live transcript at the
   // first chunk of a session that has it on, and tell it where each chunk starts.
-  function onLiveResolved(setting, chunkId, offsetMs, h) {
+  function onLiveResolved(...args) {
+    try { openLive(...args); } catch (err) { log('live captions')(err); }   // never the recording's problem
+  }
+
+  function openLive(setting, chunkId, offsetMs, h) {
     if (!setting || !LIVE_MODES.has(setting.mode) || !chunks.includes(chunkId)) return;
     if (!live) {
       const key = chunks[0];
@@ -363,6 +368,18 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
     emit();
   }
 
+  function readLiveSetting() {
+    if (!liveAdapter) return;
+    const gen = generation;
+    // Capture waits for this answer, so it gets a moment and no more.
+    let timer = null;
+    const late = new Promise((resolve) => { timer = clock.setTimeout(() => resolve({ mode: 'off', helper: null }), LIVE_SETTING_MS); });
+    const pending = Promise.race([resolveLive(liveAdapter), late]).finally(() => clock.clearTimeout(timer));
+    liveSetting = null;
+    livePending = pending;
+    pending.then((l) => { if (gen === generation) liveSetting = l; });
+  }
+
   function start({ meeting: tool = null, continues = null, startedFrom = null } = {}) {
     if (phase === 'recording' || phase === 'paused') return { ok: false, error: 'Already recording.' };
     generation += 1;
@@ -377,12 +394,7 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
     liveSetting = null;
     livePending = null;
     sessionStartedAt = null;
-    if (liveAdapter) {
-      const gen = generation;
-      const pending = resolveLive(liveAdapter);
-      livePending = pending;
-      pending.then((l) => { if (gen === generation) liveSetting = l; });
-    }
+    readLiveSetting();
     if (microphone) {
       const gen = generation;
       const pending = resolveMicrophone(microphone);
@@ -576,6 +588,7 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
     // stop() (and maybe a new start) may have happened while the chunk was flushing.
     if (phase !== 'paused' || gen !== generation) return { ok: false, error: 'Not paused.' };
     flushing = null;
+    if (!live) readLiveSetting();   // captions turned on during the call start here
     startChunk(rootId);
     countAction('resume_recording');
     emit();

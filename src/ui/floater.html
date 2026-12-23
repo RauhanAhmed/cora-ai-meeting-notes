@@ -146,6 +146,11 @@
     .btn-danger { background: #e5484d; color: #ffffff; margin-left: 4px; }
     .btn-danger:hover { background: #f05358; }
     .btn-muted { background: rgba(229, 72, 77, 0.2) !important; color: #ff9592 !important; }
+    /* Shrunk: the dot, the time, expand and stop. */
+    .compact .divider, .compact .audio-meters, .compact .live-captions, .compact .note-drawer,
+    .compact .actions .btn:not(#btnShrink):not(#btnStop) { display: none !important; }
+    .compact #btnShrink svg { transform: rotate(180deg); }
+    .btn[aria-pressed="true"] { color: #c7c7fb; background: rgba(139, 139, 240, 0.22); }
     .note-drawer {
       display: none;
       width: 100%;
@@ -221,8 +226,9 @@
     .caption-empty { font-size: 10.5px; color: #64748b; }
     .toast {
       position: absolute;
-      top: -24px;
+      top: 4px;
       left: 50%;
+      z-index: 2;
       transform: translateX(-50%);
       background: rgba(91, 91, 214, 0.95);
       color: #ffffff;
@@ -237,7 +243,7 @@
     }
     .toast.show {
       opacity: 1;
-      top: -30px;
+      top: 13px;
     }
   </style>
 </head>
@@ -277,6 +283,9 @@
         <button class="btn" id="btnPause" title="Pause recording" aria-label="Pause recording"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg></button>
         <button class="btn" id="btnNote" title="Add a quick note" aria-label="Add a quick note"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M9 12h6M9 16h4"/></svg></button>
         <button class="btn" id="btnOpen" title="Open Cora" aria-label="Open Cora"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v6H4V6h6"/></svg></button>
+        <button class="btn" id="btnCaptions" title="Live captions" aria-label="Live captions" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 11h4M13 11h4M7 15h7M16 15h1"/></svg></button>
+        <button class="btn" id="btnMenu" title="Speech engine, captions, hide the bar" aria-label="More options"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg></button>
+        <button class="btn" id="btnShrink" title="Shrink the bar" aria-label="Shrink the bar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 14l5-5 5 5"/></svg></button>
         <button class="btn btn-danger" id="btnStop" title="Stop and process the meeting" aria-label="Stop recording"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5" fill="currentColor"/></svg></button>
       </div>
     </div>

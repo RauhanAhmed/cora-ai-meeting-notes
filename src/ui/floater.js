@@ -117,6 +117,9 @@ const CAPTIONS_HEIGHT = 58;
 const CAPTION_LINES = 2;
 let captionsShown = false;
 let captions = [];   // [{ key, who, text, final }]
+let captionsWanted = true;   // the CC button hides running captions without stopping them
+let liveOn = false;
+let compact = false;
 
 function renderCaptions() {
   const host = document.getElementById('captionLines');
@@ -143,13 +146,17 @@ function renderCaptions() {
   }
 }
 
+let lastLiveStatus = null;
 function showLiveStatus(status) {
+  lastLiveStatus = status;
   const box = document.getElementById('liveCaptions');
-  const on = Boolean(status && status.state);
+  liveOn = Boolean(status && status.state);
+  const on = liveOn && captionsWanted;
   if (box) box.hidden = !on;
+  document.getElementById('btnCaptions')?.setAttribute?.('aria-pressed', String(on));
   if (on !== captionsShown) {
     captionsShown = on;
-    if (!on) captions = [];
+    if (!liveOn) captions = [];
     renderCaptions();
     resizeFloater();
   }
@@ -218,6 +225,32 @@ document.getElementById('btnOpen')?.addEventListener('click', async () => {
   }
 });
 
+// Captions: running ones are shown or hidden; with none running, turn them on.
+document.getElementById('btnCaptions')?.addEventListener('click', async () => {
+  if (liveOn) {
+    captionsWanted = !captionsWanted;
+    showLiveStatus(lastLiveStatus);
+    return;
+  }
+  captionsWanted = true;
+  const res = await window.electronAPI?.turnOnCaptions?.();
+  if (res?.message) showToast(res.message);
+});
+
+function toggleCompact() {
+  compact = !compact;
+  document.body.classList.toggle('compact', compact);
+  const button = document.getElementById('btnShrink');
+  const label = compact ? 'Expand the bar' : 'Shrink the bar';
+  if (button) { button.title = label; button.setAttribute?.('aria-label', label); }
+  resizeFloater();
+}
+document.getElementById('btnShrink')?.addEventListener('click', toggleCompact);
+document.getElementById('btnMenu')?.addEventListener('click', () => window.electronAPI?.openFloaterMenu?.(compact));
+document.addEventListener?.('contextmenu', () => window.electronAPI?.openFloaterMenu?.(compact));
+if (window.electronAPI?.onFloaterShrink) window.electronAPI.onFloaterShrink(toggleCompact);
+if (window.electronAPI?.onFloaterMessage) window.electronAPI.onFloaterMessage((message) => showToast(message));
+
 // Quick Note Drawer Toggle
 const noteDrawer = document.getElementById('noteDrawer');
 const noteInput = document.getElementById('noteInput');
@@ -225,7 +258,8 @@ const noteInput = document.getElementById('noteInput');
 // Floater height: the pill, plus the captions box while live is on, plus the note drawer.
 function resizeFloater() {
   if (!window.electronAPI?.expandFloater) return;
-  window.electronAPI.expandFloater(46 + (captionsShown ? CAPTIONS_HEIGHT : 0) + (drawerOpen ? 38 : 0));
+  if (compact) { window.electronAPI.expandFloater(46, true); return; }
+  window.electronAPI.expandFloater(46 + (captionsShown ? CAPTIONS_HEIGHT : 0) + (drawerOpen ? 38 : 0), false);
 }
 
 function toggleNoteDrawer(open) {

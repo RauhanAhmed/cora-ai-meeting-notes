@@ -207,7 +207,7 @@ def test_save_route_stores_the_transcription_model(store, monkeypatch):
     monkeypatch.setattr(db, "set_setting", lambda key, value: saved.update({key: value}))
     call_route(settings.post_api_credentials_save,
                {"provider": "groq", "api_key": "gsk-1", "model": "m", "asr_model": "whisper-large-v3"})
-    assert saved == {"openai_asr_model": "whisper-large-v3"}
+    assert saved == {"openai_asr_model": "whisper-large-v3", "openai_asr_model_for": "groq"}
 
 
 def test_test_route_sends_the_entered_base_url_and_falls_back_to_the_saved_key(store):

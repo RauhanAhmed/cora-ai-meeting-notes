@@ -141,7 +141,7 @@ def generate_notes(transcript, slides, segments, *, options, folder=None, user_n
 
 
 def privacy_note(cloud_audio, options):
-    destination = 'your OpenAI-compatible endpoint' if options.get('transcription') == 'openai_compatible' else 'Google Gemini'
+    destination = options.get('speech_provider') or 'your OpenAI-compatible endpoint' if options.get('transcription') == 'openai_compatible' else 'Google Gemini'
     audio = ('Existing transcript retained; audio was not uploaded by this notes run.' if cloud_audio is None else
              f'Speech audio was sent to {destination} for transcription.' if cloud_audio else 'Audio was transcribed locally on this Mac.')
     notes = ('Notes were generated locally on this Mac.' if options['provider'] == 'local_mlx' else

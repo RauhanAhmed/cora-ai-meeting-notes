@@ -217,6 +217,12 @@ def track_mean_volume(audio_path: Path, track_index: int, start_sec: float, end_
         return -100.0
 
 
+# The call's track starts when its first sound arrives, up to a second after the
+# mic's. ffmpeg's filters forget that head start, so every reader puts it back
+# (as silence); without it the call looks earlier than it was and its echo later.
+ALIGN_TRACK = "aresample=async=1:first_pts=0"
+
+
 def track_levels(audio_path: Path, track_index: int, step: float = 0.1) -> list[float]:
     """Loudness in dB of one audio track, one value per `step` seconds, decoded
     in a single pass. [] if the track is missing or can't be read."""
@@ -225,7 +231,7 @@ def track_levels(audio_path: Path, track_index: int, step: float = 0.1) -> list[
     ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
     rate = 8000
     try:
-        raw = subprocess.run([ffmpeg, "-v", "error", "-i", str(audio_path), "-map", f"0:a:{track_index}", "-ac", "1",
+        raw = subprocess.run([ffmpeg, "-v", "error", "-i", str(audio_path), "-map", f"0:a:{track_index}", "-af", ALIGN_TRACK, "-ac", "1",
                               "-ar", str(rate), "-f", "s16le", "-"], capture_output=True, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return []
@@ -343,8 +349,8 @@ def ensure_mixed_audio(audio_path: Path) -> Path:
         # track that ended early (capture hiccup) used to truncate the whole
         # transcription mix — Whisper only heard the first seconds.
         filter_complex = (
-            "[0:a:0]highpass=f=120,afftdn=nr=20:nf=-45,apad[clean_mic];"
-            "[0:a:1]afftdn=nr=15:nf=-50,apad,asplit=2[sys_sc][sys_mix];"
+            f"[0:a:0]{ALIGN_TRACK},highpass=f=120,afftdn=nr=20:nf=-45,apad[clean_mic];"
+            f"[0:a:1]{ALIGN_TRACK},afftdn=nr=15:nf=-50,apad,asplit=2[sys_sc][sys_mix];"
             "[clean_mic][sys_sc]sidechaincompress=threshold=0.001:ratio=20:attack=1:release=80[ducked_mic];"
             "[ducked_mic][sys_mix]amix=inputs=2:duration=longest:dropout_transition=0,volume=1.4[a]"
         )

@@ -149,7 +149,7 @@ def test_the_call_leaking_into_the_mic_is_left_to_the_tiles():
 def test_the_call_on_loudspeakers_is_not_you():
     """The mic hears the call louder than the call track, and a moment longer."""
     call = track((LOUD, 12), (-100.0, 5))
-    mic = track((-10.0, 12.3), (QUIET, 0.7), (LOUD, 4))
+    mic = track((-10.0, 12), (-16.0, 0.3), (QUIET, 0.7), (LOUD, 4))
     sides = speakers.track_sides([mic, call])
     assert speakers.side_of(sides, 0, 12) == "Participant" and "me" not in sides[:123]
     assert speakers.side_of(sides, 13, 17) == "You"
@@ -160,3 +160,17 @@ def test_the_call_on_loudspeakers_is_not_you():
 def test_talking_over_the_call_with_headphones_is_you():
     sides = speakers.track_sides([track((QUIET, 12), (-15.0, 3)), track((LOUD, 12), (-40.0, 3))])
     assert (speakers.side_of(sides, 0, 12), speakers.side_of(sides, 12, 15)) == ("Participant", "You")
+
+
+def test_talking_over_the_loudspeakers_is_you():
+    """Their echo sits level with the call; your own voice, next to the mic, stands clear of it."""
+    call = track((LOUD, 20))
+    mic = track((LOUD, 14), (LOUD + 12, 3), (LOUD, 3))
+    sides = speakers.track_sides([mic, call])
+    assert (speakers.side_of(sides, 0, 14), speakers.side_of(sides, 14, 17)) == ("Participant", "You")
+
+
+def test_when_every_tile_mark_was_junk_the_others_were_not_all_seen(monkeypatch):
+    call = track((LOUD, 400))
+    turns, everyone = speakers.settle_timeline([turn("Asha Verma", 0, 400)], track((-100.0, 400)), call)
+    assert turns == [] and everyone is False

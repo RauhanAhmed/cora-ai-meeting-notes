@@ -17,6 +17,7 @@ const { createDetectHint } = require('./main/detect-hint');
 const { createCaptureHelperFactory, listAudioDevices, startMicWatch } = require('./recording/capture-helper');
 const { createRecordingSession } = require('./recording/session');
 const { createLiveTranscriptFiles, liveCloudWillRun } = require('./recording/live-transcript');
+const { recordingBarMenu, liveNotice } = require('./main/recording-bar');
 const { createProcessingQueue, shouldDeferProcessing } = require('./recording/processing-queue');
 const { createResourceSampler } = require('./main/app-resources');
 const { createBackendApi, createArchiveStep } = require('./recording/backend');
@@ -147,6 +148,10 @@ const recording = createRecordingSession({
       if (mode === 'on_device_hinglish') {
         if (!lastLiveSettings || lastLiveSettings.refused) return { blocked: `hinglish_${(lastLiveSettings && lastLiveSettings.refused) || 'unavailable'}` };
         return { engine: 'whisper', command: [PYTHON_BIN, path.join(ROOT_DIR, 'python', 'live_whisper.py'), '--model', lastLiveSettings.model], env: SERVER_ENV };
+      }
+      if (mode === 'on_device_multilingual') {
+        if (!lastLiveSettings || lastLiveSettings.refused) return { blocked: `multilingual_${(lastLiveSettings && lastLiveSettings.refused) || 'unavailable'}` };
+        return { engine: 'transcribe_cpp', command: [PYTHON_BIN, path.join(ROOT_DIR, 'python', 'live_compact.py'), '--model', lastLiveSettings.model], env: SERVER_ENV };
       }
       if (mode !== 'cloud_vertex') return null;
       if (lastLiveSettings && lastLiveSettings.refused) return { blocked: `cloud_${lastLiveSettings.refused}` };
@@ -306,6 +311,16 @@ function announceUpdate(s) {
 
 installNavigationGuards();
 
+const FLOATER_WIDTH = 540;
+const FLOATER_COMPACT_WIDTH = 176;
+let floaterHiddenFor = null;   // the recording start the user hid the bar for
+
+function showFloater(visible) {
+  floaterHiddenFor = visible ? null : recording.state().rootId || recording.state().recordingId;
+  publishState();
+  if (!visible) notify({ title: 'Cora is still recording', body: 'Show the bar again from the Cora icon in the menu bar.', icon: ICON_PATH }, {});
+}
+
 function createFloaterWindow() {
   if (floaterWindow && !floaterWindow.isDestroyed()) return floaterWindow;
 
@@ -314,7 +329,7 @@ function createFloaterWindow() {
   const currentDisplay = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
   const bounds = currentDisplay.bounds;
 
-  const floaterWidth = 470;
+  const floaterWidth = FLOATER_WIDTH;
   const floaterHeight = 46;
   const x = Math.round(bounds.x + (bounds.width - floaterWidth) / 2);
   const y = bounds.y + 32;
@@ -486,9 +501,8 @@ function publishState() {
       createFloaterWindow();
     }
     if (floaterWindow && !floaterWindow.isDestroyed()) {
-      if (!floaterWindow.isVisible()) {
-        floaterWindow.showInactive();
-      }
+      if (floaterHiddenFor) floaterWindow.hide();
+      else if (!floaterWindow.isVisible()) floaterWindow.showInactive();
       if (changed) floaterWindow.webContents.send('recording-state', state);
       floaterWindow.webContents.send('recording-info', { id: s.recordingId, started_at: s.startedAt });
       // Every state change carries mute, so the floater can never show
@@ -496,8 +510,9 @@ function publishState() {
       floaterWindow.webContents.send('mic-mute-state', s.muted);
       floaterWindow.webContents.send('mic-device', s.micDevice);
     }
-  } else if (floaterWindow && !floaterWindow.isDestroyed() && floaterWindow.isVisible()) {
-    floaterWindow.hide();
+  } else {
+    floaterHiddenFor = null;   // hidden for one recording only
+    if (floaterWindow && !floaterWindow.isDestroyed() && floaterWindow.isVisible()) floaterWindow.hide();
   }
 
   if (tray) updateTrayMenu();
@@ -717,12 +732,44 @@ handleTrusted('set-open-at-login', (_event, enabled) => menuBar.setOpenAtLogin(e
 
 handleTrusted('append-note', (_event, text) => recording.appendNote(text));
 
-handleTrusted('expand-floater', (_event, height) => {
+handleTrusted('expand-floater', (_event, height, compact) => {
   if (floaterWindow && !floaterWindow.isDestroyed()) {
-    const [w] = floaterWindow.getSize();
+    const w = compact === true ? FLOATER_COMPACT_WIDTH : FLOATER_WIDTH;
     const h = Math.round(Number(height));
     if (!Number.isFinite(h)) return;
     floaterWindow.setSize(w, Math.min(Math.max(h, 40), 800));
+  }
+});
+
+// The recording bar's menu and CC button (src/main/recording-bar.js).
+const tellFloater = (message) => {
+  if (floaterWindow && !floaterWindow.isDestroyed()) floaterWindow.webContents.send('floater-message', message);
+};
+async function setLiveCaptions(mode, bar) {
+  await postJson('/api/recording-bar', { live: mode });
+  const downloading = mode === 'on_device_multilingual' && bar.live_refused === 'model_missing';
+  if (downloading) await postJson('/api/models/download', { id: bar.live_model });
+  return liveNotice(mode, { downloading });
+}
+handleTrusted('floater-menu', async (_event, compact) => {
+  const bar = await fetchJson('/api/recording-bar').then(JSON.parse).catch(() => null);
+  if (!floaterWindow || floaterWindow.isDestroyed()) return;
+  const say = (work) => work.then(tellFloater, (err) => tellFloater(err && err.message ? err.message : 'That could not be saved'));
+  Menu.buildFromTemplate(recordingBarMenu(bar, {
+    speech: (id) => say(postJson('/api/recording-bar', { speech: id }).then(() => 'Used when you stop')),
+    live: (mode) => say(setLiveCaptions(mode, bar)),
+    connect: () => openMainWindow(),
+    shrink: () => floaterWindow && !floaterWindow.isDestroyed() && floaterWindow.webContents.send('floater-shrink'),
+    hide: () => showFloater(false),
+  }, { compact: compact === true })).popup({ window: floaterWindow });
+});
+handleTrusted('floater-captions', async () => {
+  try {
+    const bar = JSON.parse(await fetchJson('/api/recording-bar'));
+    const mode = bar.live_mode !== 'off' ? bar.live_mode : (bar.live.includes('on_device_multilingual') ? 'on_device_multilingual' : 'on_device');
+    return { message: await setLiveCaptions(mode, bar) };
+  } catch (err) {
+    return { message: (err && err.message) || 'Captions could not be turned on' };
   }
 });
 
@@ -872,6 +919,12 @@ function updateTrayMenu() {
         }
       }
     );
+  }
+
+  if ((capturing || paused) && floaterHiddenFor) {
+    template.push({ label: 'Show Recording Bar', click: () => showFloater(true) });
+  } else if (capturing || paused) {
+    template.push({ label: 'Hide Recording Bar', click: () => showFloater(false) });
   }
 
   const update = updater.state();

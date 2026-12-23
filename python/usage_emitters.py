@@ -63,7 +63,7 @@ def processing_finished(recording_id: str, profile: dict[str, Any], *, run_id: O
             "recording_id": recording_id,
             "status": "error" if error_code else "ok",
             "error_code": error_code,
-            "transcriber_provider": profile.get("transcription"),
+            "transcriber_provider": profile.get("speech_provider") or profile.get("transcription"),
             "transcriber_model": (asr[0]["model"] if asr and asr[0]["model"] else transcriber_model),
             "text_provider": profile.get("provider"),
             "text_model": (llm[0]["model"] if llm and llm[0]["model"] else profile.get("model") or None),

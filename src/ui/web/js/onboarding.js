@@ -67,7 +67,7 @@ function onboardingIsLocalMode(){
   return !!mode && mode.startsWith('local');
 }
 
-// Whisper/Qwen lists only apply to local modes; the Gemini key only to Cloud.
+// Whisper/Qwen lists only apply to local modes; the provider key only to Cloud.
 function syncOnboardingLocalModels(){
   const local = onboardingIsLocalMode();
   $('#onboardingLocalModels').hidden = !local;
@@ -229,10 +229,35 @@ $('#modalTabAiStudio')?.addEventListener('click', () => {
 $('#modalVertexAuthType')?.addEventListener('change', () => toggleAuthTypeFields('modal'));
 $('#modalBtnTest')?.addEventListener('click', () => doTestCredentials('modal'));
 $('#modalBtnSave')?.addEventListener('click', () => {
-  doSaveCredentials('modal', () => setTimeout(closeCredentialsModal, 700));
+  doSaveCredentials('modal', () => {
+    setTimeout(closeCredentialsModal, 700);
+    if(ONBOARDING_STEPS[onboardingStepIndex] === 'models' && !onboardingIsLocalMode() && $('#onboardingOverlay').style.display !== 'none') useConnectedProvider().catch(error => toast(error.message, true));
+  });
 });
 
-$('#onboardingCloudKeyBtn')?.addEventListener('click', () => openCredentialsModal());
+// Gemini has its own dialog (AI Studio key or Vertex); the others need only a key.
+$('#onboardingCloudProvider')?.addEventListener('change', event => { $('#onboardingCloudKeyInput').hidden = event.target.value === 'gemini'; });
+$('#onboardingCloudKeyBtn')?.addEventListener('click', async event => {
+  const provider = $('#onboardingCloudProvider').value;
+  if(provider === 'gemini') return openCredentialsModal();
+  const input = $('#onboardingCloudKeyInput'), button = event.currentTarget;
+  if(!input.value.trim()) return toast('Paste the API key first', true);
+  button.disabled = true;
+  try{
+    await api('/api/credentials/save', { method: 'POST', body: JSON.stringify({ provider, api_key: input.value.trim() }) });
+    input.value = '';
+    await useConnectedProvider();
+  }catch(error){ toast(error.message, true); }
+  finally{ button.disabled = false; }
+});
+// Setup's Cloud choice follows the provider just connected.
+async function useConnectedProvider(){
+  cloudDefaults = (await api('/api/processing')).cloud_defaults || cloudDefaults;
+  if(onboardingIsLocalMode()) return;   // switched to Local meanwhile: that choice stands
+  applyProcessingMode($('#onboardingProcessing'), 'cloud');
+  const speech = NOTES_PROVIDER_NAMES[cloudDefaults.transcription] || 'this Mac';
+  $('#onboardingCloudStatus').textContent = `Connected. Notes: ${NOTES_PROVIDER_NAMES[cloudDefaults.provider]}. Speech to text: ${speech}.`;
+}
 $('#closeCredentialsModal')?.addEventListener('click', closeCredentialsModal);
 $('#credentialsModal')?.addEventListener('click', (e) => {
   if (e.target.id === 'credentialsModal') closeCredentialsModal();

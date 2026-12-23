@@ -18,7 +18,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     onRecordingInfo: (callback) => ipcRenderer.on('recording-info', (_event, info) => callback(info)),
     openMainWindow: () => ipcRenderer.invoke('open-main-window'),
     appendNote: (text) => ipcRenderer.invoke('append-note', text),
-    expandFloater: (height) => ipcRenderer.invoke('expand-floater', height),
+    expandFloater: (height, compact) => ipcRenderer.invoke('expand-floater', height, compact),
+    // The recording bar: its ⋯ menu, the CC button (-> { message } to show), and a message from a menu pick.
+    openFloaterMenu: (compact) => ipcRenderer.invoke('floater-menu', compact),
+    turnOnCaptions: () => ipcRenderer.invoke('floater-captions'),
+    onFloaterMessage: (callback) => ipcRenderer.on('floater-message', (_event, message) => callback(message)),
+    onFloaterShrink: (callback) => ipcRenderer.on('floater-shrink', () => callback()),
     toggleMuteMic: (state) => ipcRenderer.invoke('toggle-mute-mic', state),
     onMicMuteState: (callback) => ipcRenderer.on('mic-mute-state', (_event, isMuted) => callback(isMuted)),
     // Name of the Microphone the recording is actually using (null until known / when idle).

@@ -6,7 +6,7 @@ Setup and **Settings → Processing & models** save one `processing_preferences`
 |---|---|---|
 | `local_light` | The speech model chosen in Settings (docs/transcription.md) | Existing targeted extraction, with template guidance |
 | `local_thorough` (Apple Silicon) | Same | Selected MLX model, whole-input JSON generation or hierarchical passes |
-| `cloud` | Existing windowed Gemini ASR | Configured cloud provider; Gemini by default |
+| `cloud` | Gemini if connected, else the notes provider if it transcribes (OpenAI, Groq), else this Mac | The provider you connected: Gemini, OpenAI, Anthropic, OpenRouter, Groq, or an endpoint of your own |
 
 Cloud is a preset: local audio preparation, OCR and Accessibility speaker alignment still happen on the Mac. Model inference for ASR, speaker-name/romanization helpers, template selection and notes uses the cloud in this preset. Google credentials are required for ASR even if another provider generates notes. No new provider SDK or extension runtime was introduced.
 

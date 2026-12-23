@@ -526,6 +526,7 @@ def save_vertex_credentials(
     if api_key:
         file_data["vertex_api_key"] = api_key.strip()
 
+    file_data["notes_llm_provider"] = "gemini"
     _write_secure_file(file_data)
     _sanitize_db()
     _invalidate_public_status_cache()
@@ -545,6 +546,7 @@ def save_ai_studio_credentials(api_key: str) -> None:
         "provider": "ai_studio",
         "gemini_api_key": key,
     })
+    file_data["notes_llm_provider"] = "gemini"
     _write_secure_file(file_data)
     _sanitize_db()
     _invalidate_public_status_cache()

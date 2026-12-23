@@ -7,7 +7,7 @@
 //
 //   const live = createLiveTranscript({ key, mode, file, clock, onCaption, onStatus });
 //     key: the Recording's first chunk id (the file and every event are keyed by it)
-//     mode: 'on_device' | 'cloud_vertex'
+//     mode: 'on_device' | 'on_device_multilingual' | 'on_device_hinglish' | 'cloud_vertex'
 //     file: { append(obj), close() } | null   one JSONL file per Recording session
 //   live.chunk(chunkId, offsetMs)   a Chunk starts, offsetMs after the session's first one
 //   live.event(ev)                  helper events: liveText, liveEngine, liveStatus
@@ -33,9 +33,10 @@ const LAG_PAUSE_MS = 6000;       // captions this far behind speech count as pau
 const LAG_RESUME_MS = 3000;
 const ENGINE_START_MS = 30000;   // no engine line by then: paused
 const SPEAKER_HINT_MS = 10000;   // a remote name this recent labels Them lines
+const TILE_LAG_MS = 700;         // call apps light a tile this long after the voice (measured on Slack, Dec 2026)
 const NON_NAMES = new Set(['you', 'participant', '']);
 const ECHO_HOLD_MS = 3000;       // a mic final waits this long for the system track to catch up
-const ECHO_SLACK_S = 1.5;        // an echo overlaps its system line in time, give or take this much
+const ECHO_SLACK_S = 0.6;        // an echo overlaps its system line in time, give or take this much; a reply comes later
 const ECHO_KEEP_S = 60;          // system lines kept for matching
 const ECHO_MIN_WORDS = 3;        // shorter mic lines ("okay") are never called echo
 const ECHO_SHARE = 0.6;          // share of the mic line's words found, in order, in the system text
@@ -91,7 +92,7 @@ function createLiveTranscript({ key, mode, file = null, clock, selfName = () => 
   let offset = 0;                 // seconds, current Chunk's start in session time
   let engine = null;
   let fileOk = Boolean(file);
-  let remote = null;              // { name, at }
+  let remote = [];                // names as the meeting app lit them, oldest first: { name, at }
   let ended = false;
   const counts = { finals: 0, partials: 0, lags: [], droppedS: 0, failures: {}, lagPauses: 0, words: 0, writeErrors: 0, echoDropped: 0,
     echoDelayMs: null, echoReductionDb: null, echoFarS: 0 };
@@ -141,9 +142,23 @@ function createLiveTranscript({ key, mode, file = null, clock, selfName = () => 
     }
   }
 
-  function speakerFor(track) {
-    if (track !== 'sys' || !remote) return null;
-    return clock.now() - remote.at <= SPEAKER_HINT_MS ? remote.name : null;
+  // Whose tile was lit longest while the line was spoken. The latest name alone
+  // would credit a line to whoever answered it. seconds: the line's length;
+  // lagMs: how long ago it ended.
+  function speakerFor(track, seconds, lagMs) {
+    if (track !== 'sys' || !remote.length) return null;
+    const now = clock.now();
+    const end = Math.min(now, now - (lagMs || 0) + TILE_LAG_MS);
+    const start = Math.min(end - 1, now - (lagMs || 0) - seconds * 1000 + TILE_LAG_MS);
+    const lit = new Map();
+    remote.forEach(({ name, at }, i) => {
+      const until = Math.min(at + SPEAKER_HINT_MS, i + 1 < remote.length ? remote[i + 1].at : Infinity);
+      const ms = Math.min(end, until) - Math.max(start, at);
+      if (ms > 0) lit.set(name, (lit.get(name) || 0) + ms);
+    });
+    if (lit.size) return [...lit].sort((a, b) => b[1] - a[1])[0][0];
+    const last = remote[remote.length - 1];
+    return last.at <= end && now - last.at <= SPEAKER_HINT_MS ? last.name : null;
   }
 
   function line(t, ev, final, speaker) {
@@ -173,7 +188,7 @@ function createLiveTranscript({ key, mode, file = null, clock, selfName = () => 
       if (!t.lagging && ev.lagMs > LAG_PAUSE_MS) { t.lagging = true; t.code = 'lagging'; counts.lagPauses += 1; }
       else if (t.lagging && ev.lagMs < LAG_RESUME_MS) { t.lagging = false; t.code = null; }
     }
-    const speaker = speakerFor(ev.track);
+    const speaker = speakerFor(ev.track, Math.max(0, ev.end - ev.start), ev.lagMs);
     const out = line(t, fixed, ev.final, speaker);
     const caption = { recordingId: key, chunkId, track: ev.track, who: ev.track === 'mic' ? 'You' : (speaker || 'Them'),
       speaker, seg: ev.seg, start: out.start, end: out.end, text: ev.text, final: ev.final };
@@ -290,7 +305,8 @@ function createLiveTranscript({ key, mode, file = null, clock, selfName = () => 
     speaker(name) {
       const n = String(name || '').trim();
       if (NON_NAMES.has(n.toLowerCase()) || n === selfName()) return;
-      remote = { name: n, at: clock.now() };
+      const at = clock.now();
+      remote = [...remote.filter((r) => at - r.at < 60000), { name: n, at }];
     },
     status: () => ({ ...status }),
     end() {

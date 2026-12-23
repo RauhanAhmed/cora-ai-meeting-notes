@@ -136,7 +136,7 @@ def settle_timeline(timeline: list[dict[str, Any]], mic: list[float], call: list
              for t in turns if t.get("end_sec", 0.0) > delay]
     remote = voices.loud[False]
     everyone = True
-    if turns and remote.sum() * _STEP >= 10:
+    if remote.sum() * _STEP >= 10:
         unseen = float((remote & ~voices.lit(turns, pad=0.5)[False]).sum() / remote.sum())
         everyone = unseen <= 0.35
         print(f"[Local Pipeline] Tiles ran {delay:.1f}s behind the audio; {unseen:.0%} of the call's speech had no tile lit", flush=True)
@@ -164,15 +164,15 @@ def read_tiles(folder: Path, audio_path: Path, part: int = 1,
 
 MIN_TURN_S = 1.0     # shorter than this is an "mm-hm" or a blink of a tile, not a turn
 BLIP_S = 0.3         # a crackle or a flicker between two tracks
-ECHO_TAIL = 3        # steps the room keeps sounding after the call goes quiet
+ECHO_FADE_DB = 3.0   # how fast the room goes quiet after the call does, per step
 CLEAR_DB = 6.0       # one track this much louder than the other says who spoke
 
 
 def track_sides(levels: list[list[float]]) -> list[Optional[str]]:
     """Who each 0.1 s belongs to by loudness: "me", "call", or None (silence, or
     both as loud). With the call on loudspeakers the mic hears it too, and its
-    echo outlasts each word, so then the mic only counts once the call has been
-    quiet for a moment. Loudspeakers show as a mic that is loud whenever the call is."""
+    echo outlasts each word, so then the mic only counts when it is clearly louder
+    than that echo would be. Loudspeakers show as a mic that is loud whenever the call is."""
     import numpy as np
     if not levels:
         return []
@@ -181,8 +181,11 @@ def track_sides(levels: list[list[float]]) -> list[Optional[str]]:
     speaking = call > -45
     echo = speaking.sum() * _STEP >= 10 and float((mic[speaking] > -45).mean()) >= 0.6
     if echo:
-        recent = np.max([np.r_[np.full(back, -100.0), call[:n - back]] for back in range(ECHO_TAIL + 1)], axis=0) if n > ECHO_TAIL else call
-        me, them = (mic > -45) & (recent <= -50), call > -50
+        gain = float(np.median((mic - call)[speaking]))
+        echo_db, now = np.empty(n), -100.0
+        for i in range(n):
+            now = echo_db[i] = max(call[i] + gain, now - ECHO_FADE_DB)
+        me, them = (mic > -45) & (mic >= echo_db + CLEAR_DB), call > -50
     else:
         me, them = (mic > -50) & (mic >= call + CLEAR_DB), (call > -50) & (call >= mic + CLEAR_DB)
     return ["me" if m else "call" if c else None for m, c in zip(me, them)]
@@ -319,7 +322,7 @@ def attribute_speaker(start_sec: float, end_sec: float, timeline: list[dict[str,
     - Tracks say someone else: the other person whose tile was lit most. Two
       people lit about equally long is not an answer, so it stays "Participant"
       (or the only other person's name).
-    - Tracks say you: you, unless someone else's tile was lit for nearly all
+    - Tracks say you: you, unless someone else's tile was lit for most
       of the segment and yours, which does light in this Recording, stayed
       dark. That is the call playing through the speakers into the mic.
     - Tracks silent: whoever's tile was lit."""
@@ -343,7 +346,7 @@ def attribute_speaker(start_sec: float, end_sec: float, timeline: list[dict[str,
     clear = other is not None and longest >= enough and runner_up < 0.7 * longest
 
     if track_guess == "You":
-        leaked = clear and own_tile_works and you == 0 and longest >= 0.8 * duration
+        leaked = clear and own_tile_works and you == 0 and longest >= 0.5 * duration
         return (other, "tiles") if leaked else ("You", None)
     if track_guess is None and you >= enough and you > longest:
         return "You", "tiles"

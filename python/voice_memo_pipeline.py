@@ -171,6 +171,7 @@ def clean_track_audio(src: Path, dst: Path) -> bool:
     sys_gain = min(-gap, MAX_BOOST_DB, max(0.0, -HEADROOM_DB - sys_peak)) if gap < 0 else 0.0
 
     ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    from pipeline.audio import ALIGN_TRACK
     denoise = "afftdn=nr=20:nf=-45:tn=1"
     # The archived file MUST keep mic and system audio as two separate
     # tracks: speaker attribution ("You" vs. the other participants) is
@@ -180,8 +181,8 @@ def clean_track_audio(src: Path, dst: Path) -> bool:
     # stream version browsers need is a separate file — see
     # build_playback_mix().
     filter_complex = (
-        f"[0:a:0]highpass=f=120,{denoise},volume={mic_gain:.1f}dB[a0];"
-        f"[0:a:1]{denoise},volume={sys_gain:.1f}dB[a1]"
+        f"[0:a:0]{ALIGN_TRACK},highpass=f=120,{denoise},volume={mic_gain:.1f}dB[a0];"
+        f"[0:a:1]{ALIGN_TRACK},{denoise},volume={sys_gain:.1f}dB[a1]"
     )
     try:
         subprocess.run(
@@ -219,13 +220,14 @@ def build_playback_mix(src: Path, dst: Path) -> bool:
     leaking from your speakers into the mic doesn't double up."""
     if audio_stream_count(src) < 2:
         return False
+    from pipeline.audio import ALIGN_TRACK
     ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
     # Both tracks are padded with silence and the output cut to the full
     # recording length: sidechaincompress ends when its sidechain does, so a
     # system track that stopped early (capture hiccup) would otherwise
     # truncate the whole mix to the shorter track.
     filter_complex = (
-        "[0:a:0]apad[mic];[0:a:1]apad[sys_sc];[0:a:1]apad[sys_mix];"
+        f"[0:a:0]{ALIGN_TRACK},apad[mic];[0:a:1]{ALIGN_TRACK},apad,asplit=2[sys_sc][sys_mix];"
         "[mic][sys_sc]sidechaincompress=threshold=0.001:ratio=20:attack=1:release=80[ducked_mic];"
         "[ducked_mic][sys_mix]amix=inputs=2:duration=longest:dropout_transition=0[a]"
     )

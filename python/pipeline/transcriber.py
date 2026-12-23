@@ -104,7 +104,7 @@ class Transcriber:
 
 def transcriber(profile: dict[str, Any]) -> Transcriber:
     """The Transcriber for a Processing profile (`transcription`, and
-    `provider` for the OpenAI-compatible endpoint). Raises
+    `speech_provider`, else `provider`, for the OpenAI-compatible endpoint). Raises
     policy.LockdownError for a hosted engine under lockdown."""
     return _make(profile)
 
@@ -126,12 +126,17 @@ def _make(profile: dict[str, Any]) -> Transcriber:
     import credentials
     import db
     from .text_model import OPENAI_COMPATIBLE, resolve_base_url
-    preset = profile.get("provider") if profile.get("provider") in OPENAI_COMPATIBLE else "openai"
+    preset = profile.get("speech_provider") or profile.get("provider")
+    preset = preset if preset in OPENAI_COMPATIBLE else "openai"
     settings = credentials.provider_settings(preset)
     base_url = resolve_base_url(preset, settings.get("base_url"))
     if not policy.provider_allowed(preset, base_url):
         raise policy.LockdownError("Hosted transcription is disabled by enterprise lockdown.")
-    model = db.get_setting("openai_asr_model") or OPENAI_AUDIO_DEFAULTS.get(preset, OPENAI_AUDIO_DEFAULT)
+    default = OPENAI_AUDIO_DEFAULTS.get(preset, OPENAI_AUDIO_DEFAULT)
+    model = db.get_setting("openai_asr_model") or default
+    saved_for = db.get_setting("openai_asr_model_for")
+    if (saved_for and saved_for != preset) or model in {OPENAI_AUDIO_DEFAULT, *OPENAI_AUDIO_DEFAULTS.values()}:
+        model = default  # the saved name belongs to another provider
     return Transcriber(Windowed(OpenAICompatibleAudio(base_url, settings.get("api_key") or "", model).window,
                                 engine=engine), engine=engine, model=model)
 

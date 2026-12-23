@@ -90,7 +90,37 @@ def get_api_live_settings(req, path: str, query: dict) -> None:
     if mode == "on_device_hinglish":
         refused = processing.live_hinglish_refusal()
         return req.send_json({"mode": mode, "refused": refused, "model": processing.LIVE_HINGLISH_MODEL})
+    if mode == "on_device_multilingual":
+        from pipeline import local_engine
+        return req.send_json({"mode": mode, "refused": processing.live_multilingual_refusal(), "model": local_engine.SPEECH_DEFAULT})
     return req.send_json({"mode": mode, "refused": refused})
+
+
+@route("GET", '/api/recording-bar')
+def get_api_recording_bar(req, path: str, query: dict) -> None:
+    """The recording bar's menu: speech engines and live captions to pick from."""
+    import processing
+    from pipeline import local_engine
+    return req.send_json({"speech": processing.speech_choices(), "live": processing.live_choices()["offered"],
+                          "live_mode": processing.preferences().get("live", "off"),
+                          "live_model": local_engine.SPEECH_DEFAULT, "live_refused": processing.live_multilingual_refusal()})
+
+
+@route("POST", '/api/recording-bar')
+def post_api_recording_bar(req, path: str, body: dict) -> None:
+    """Save one pick: {speech: id} for the transcript after stop, or {live: mode} for captions."""
+    import db
+    import policy
+    import processing
+    if "speech" in body:
+        return req.send_json({"ok": True, "preferences": processing.choose_speech(str(body["speech"]))})
+    selected = processing.validate(dict(processing.preferences(), live=str(body.get("live") or "off")))
+    try:
+        processing.check_live(selected["live"])
+    except policy.LockdownError as exc:
+        return req.send_json({"error": str(exc)}, 403)
+    db.set_setting("processing_preferences", selected)
+    return req.send_json({"ok": True, "preferences": selected})
 
 
 @route("GET", '/api/recording/live-transcript')

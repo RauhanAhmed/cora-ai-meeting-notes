@@ -28,19 +28,21 @@ function node(selector){
   });
   return nodes.get(selector);
 }
-const calls = [];
+const calls = [], asked = []; let agree = true;
+let preferences = {mode:'local_light', transcription:'local', provider:'local_mlx', model:'old', template:'auto', live:'off'};
 const status = {credentials:{notes_llm_provider:'groq', has_ai_studio_key:false, presets:{
   groq:{has_key:true, model:'llama-3.3-70b-versatile', base_url:'https://api.groq.com/openai/v1', configured:true},
   ollama:{has_key:false, model:'llama3', base_url:'http://localhost:11434/v1', configured:false},
   gemini:{has_key:false, configured:false}}}};
 const options = [{value:'groq', textContent:'Groq', dataset:{}}, {value:'local_mlx', textContent:'Local MLX', dataset:{}}];
 const context = vm.createContext({console, $:node, $$:q => q.includes('data-processing="provider"') ? options : [],
-  esc:String, toast(){}, openCredentialsModal(){},
+  esc:String, toast(){}, openCredentialsModal(){}, confirm: text => { asked.push(text); return agree; },
   api: async (path, opts={}) => {
     calls.push({path, body: opts.body ? JSON.parse(opts.body) : null});
     if(path === '/api/credentials/status') return status;
     if(path === '/api/credentials/models') return {ok:true, models:['llama3','qwen3']};
     if(path === '/api/credentials/save') return {ok:true, credentials:status.credentials};
+    if(path === '/api/processing'){ if(opts.body) preferences = JSON.parse(opts.body); return {preferences}; }
     return {};
   }});
 for(const file of ['usage.js','processing.js','providers.js']){
@@ -84,6 +86,18 @@ const click = (sel) => callbacks.get(sel+':click')({currentTarget: node(sel)});
   assert.equal(gemini.provider, 'ai_studio');
   assert.ok(!('base_url' in gemini));
   assert.equal(node('#byomKey').value, '');  // cleared after save
+
+  // Connecting a provider offers it for notes, and says what it will receive.
+  assert.match(asked.pop(), /sent to Google Gemini\. Speech is still transcribed on this Mac/);
+  assert.deepEqual([preferences.mode, preferences.provider, preferences.transcription, preferences.model], ['cloud', 'gemini', 'local', '']);
+  asked.length = 0;
+  await click('#byomSaveBtn');
+  assert.equal(asked.length, 0, 'already in use: not asked again');
+  agree = false;
+  vm.runInContext("selectProviderPreset('groq')", context);
+  await click('#byomSaveBtn');
+  assert.equal(asked.length, 1);
+  assert.equal(preferences.provider, 'gemini', 'declined: nothing changes');
   console.log('ok');
 })().catch(error => { console.error(error); process.exit(1); });
 ''')

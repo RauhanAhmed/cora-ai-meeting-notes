@@ -171,7 +171,7 @@ it. See [Contributing](#contributing).
 ## Requirements
 
 - macOS 14+ on Apple Silicon (M1 or later) or Intel (with AVX2: any Mac that runs macOS 14). On Intel,
-  local notes take minutes, and local Hinglish live captions and Local · Thorough are missing: [docs/INTEL.md](docs/INTEL.md).
+  local notes are very slow (connect any AI provider instead), and local Hinglish live captions and Local · Thorough are missing: [docs/INTEL.md](docs/INTEL.md).
 - 16 GB+ recommended for fully local processing; on smaller Macs Cora recommends cloud processing, and
   never sends anything to the cloud without your explicit choice.
 

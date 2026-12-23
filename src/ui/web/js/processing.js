@@ -7,7 +7,7 @@ const PROCESSING_MODE_NAMES = { local_light: 'Local · Light', local_thorough: '
 const PROCESSING_MODE_FACTS = {
   local_light: 'Audio, transcript and notes stay on this Mac. Notes in a few minutes; uses about 5 GB of memory while processing.',
   local_thorough: 'Everything stays on this Mac. A larger notes model: slower and more thorough; wants 24 GB of memory or more.',
-  cloud: 'Speech audio goes to Google Gemini, the transcript to your notes provider. Fastest, and light on this Mac; needs a Gemini key.',
+  cloud: 'Uses the AI provider you connect: Gemini, Groq, OpenAI, Anthropic and others. It gets the transcript, and the speech audio if it can transcribe. Fastest, and light on this Mac.',
 };
 
 // The yellow low-memory warning (under 16 GB), or nothing.
@@ -52,12 +52,42 @@ function confirmProcessingMode(mode, rec){
   return confirm(`${PROCESSING_MODE_NAMES[mode]} on this Mac: ${info.reason}\n\nUse it anyway?`);
 }
 
+// What Cloud means here: the provider the user connected (GET /api/processing).
+let cloudDefaults = { provider: 'gemini', transcription: 'gemini' };
+
+const NOTES_PROVIDER_NAMES = { gemini: 'Google Gemini', openai: 'OpenAI', anthropic: 'Anthropic', openrouter: 'OpenRouter',
+  groq: 'Groq', ollama: 'Ollama', lmstudio: 'LM Studio', custom: 'your custom endpoint' };
+
+// Where speech goes, as one value: 'local', 'gemini' or a provider's name.
+// Without speech_provider, OpenAI-compatible speech follows the notes provider.
+function speechChoice(pref){
+  if(pref.transcription !== 'openai_compatible') return pref.transcription || 'local';
+  return pref.speech_provider || (['gemini', 'anthropic', 'local_mlx'].includes(pref.provider) ? 'openai' : pref.provider);
+}
+
+// Right after a provider is connected: use it for notes? Connecting alone never
+// sends anything, so this asks, and says what will be sent. True when it is in use.
+async function offerProviderForNotes(id){
+  const { preferences: pref } = await api('/api/processing');
+  if(pref.provider === id) return true;
+  const name = NOTES_PROVIDER_NAMES[id] || id;
+  const onThisMac = id === 'ollama' || id === 'lmstudio';
+  const transcription = speechChoice(pref);  // speech stays where it is
+  const speech = transcription === 'local' ? 'Speech is still transcribed on this Mac.' : `Speech audio still goes to ${NOTES_PROVIDER_NAMES[transcription]}.`;
+  if(!confirm(`Use ${name} for meeting notes from now on?\n\n${onThisMac ? 'Notes are then written on this Mac.'
+    : `After each meeting the transcript, your notes and slide text are sent to ${name}.`} ${speech}`)) return false;
+  const mode = onThisMac && transcription === 'local' ? (pref.mode === 'cloud' ? 'local_light' : pref.mode) : 'cloud';
+  await api('/api/processing', { method: 'POST', body: JSON.stringify({ ...pref, mode, transcription, provider: id, model: '' }) });
+  trackSettingChanged('processing_mode', mode);
+  return true;
+}
+
 // A mode resets the engine defaults; explicit overrides are chosen after.
 function applyProcessingMode(host, mode){
   const cloud = mode === 'cloud';
   host.querySelector('[data-processing="mode"]').value = mode;
-  host.querySelector('[data-processing="transcription"]').value = cloud ? 'gemini' : 'local';
-  host.querySelector('[data-processing="provider"]').value = cloud ? 'gemini' : 'local_mlx';
+  host.querySelector('[data-processing="transcription"]').value = cloud ? cloudDefaults.transcription : 'local';
+  host.querySelector('[data-processing="provider"]').value = cloud ? cloudDefaults.provider : 'local_mlx';
   host.querySelector('[data-processing="model"]').value = '';
 }
 
@@ -67,7 +97,7 @@ function applyProcessingMode(host, mode){
 function liveField(pref, live){
   const option = (id, name) => `<option value="${esc(id)}" ${id === (pref.live || 'off') ? 'selected' : ''}>${esc(name)}</option>`;
   const offered = live?.offered || ['off', 'on_device'];
-  const names = { off: 'Off', on_device: 'On this Mac', on_device_hinglish: 'On this Mac · Hinglish (Whisper Turbo)', cloud_vertex: 'Cloud · Google Chirp (Vertex)' };
+  const names = { off: 'Off', on_device: 'On this Mac · Apple speech, English', on_device_multilingual: 'On this Mac · 30 languages, with Hindi', on_device_hinglish: 'On this Mac · Hinglish (Whisper Turbo)', cloud_vertex: 'Cloud · Google Chirp (Vertex)' };
   const options = offered.concat(offered.includes(pref.live) || !pref.live ? [] : [pref.live]).map(id => option(id, names[id] || id)).join('');
   return `<label>Live captions while recording<select class="recording-select" data-processing="live">${options}</select></label>
     <p class="muted">${esc(live?.note || 'On this Mac: captions stay on this Mac; English works best, mixed Hindi–English is weak. The recording and the full transcript after stop are unaffected.')}</p>`;
@@ -81,6 +111,7 @@ async function loadProcessingControls(hostId, { manual = false, embedded = false
   if (!host) return null;
   const [data, creds] = await Promise.all([api('/api/processing'), api('/api/credentials/status').catch(() => null)]);
   const pref = data.preferences;
+  if (data.cloud_defaults) cloudDefaults = data.cloud_defaults;
   savedLiveMode = pref.live ?? null;
   const rec = data.recommendation || null;
   const mode = initialProcessingMode(pref, rec, preferRecommended);
@@ -88,21 +119,23 @@ async function loadProcessingControls(hostId, { manual = false, embedded = false
   const field = (name, label, options) => `<label>${label}<select class="recording-select" data-processing="${name}">${options}</select></label>`;
   const modeOptions = Object.keys(PROCESSING_MODE_NAMES).map(id => option(id, processingModeLabel(id, rec), mode,
     rec?.modes?.[id]?.level === 'blocked' && id !== mode)).join('');
+  const speechOptions = [['local', 'On this Mac'], ['gemini', 'Google Gemini'], ['groq', 'Groq'], ['openai', 'OpenAI']];
+  if (!speechOptions.some(([id]) => id === speechChoice(pref))) speechOptions.push([speechChoice(pref), NOTES_PROVIDER_NAMES[speechChoice(pref)]]);
   const hw = data.hardware || {};
   host.innerHTML = `
     ${embedded || manual ? '' : lowRamBanner(rec)}
     <p class="muted">${esc(hw.memory_gb || 'Unknown')} GB memory · ${esc(hw.architecture)}${rec ? ` · Best for this Mac: ${esc(PROCESSING_MODE_NAMES[rec.recommended_mode])}. ${esc(rec.modes[rec.recommended_mode]?.reason || '')}` : ''}</p>
     ${field('mode', 'Processing mode', modeOptions)}
+    ${field('transcription', 'Speech to text', speechOptions.map(([id, name]) => option(id, name, speechChoice(pref))).join(''))}
+    ${field('provider','Notes written by',[['local_mlx','On this Mac'],['gemini','Google Gemini'],['openai','OpenAI'],['anthropic','Anthropic'],['openrouter','OpenRouter'],['groq','Groq'],['ollama','Ollama (this Mac)'],['lmstudio','LM Studio (this Mac)'],['custom','Custom endpoint']].map(([id,name])=>option(id,name,pref.provider)).join(''))}
     ${field('template', 'Notes template', option('auto','Auto-select with AI',pref.template) + data.templates.map(t=>option(t.id,t.name,pref.template)).join(''))}
     ${liveField(pref, data.live)}
     <details ${manual ? 'open' : ''}><summary>Models and engine overrides</summary>
-    ${field('transcription','Transcription',option('local','On this Mac · Whisper',pref.transcription)+option('gemini','Cloud · Google Gemini',pref.transcription)+option('openai_compatible','Cloud · OpenAI-compatible (notes provider endpoint)',pref.transcription))}
-    ${field('provider','Notes provider',[['local_mlx','On this Mac'],['gemini','Google Gemini'],['openai','OpenAI'],['anthropic','Anthropic'],['openrouter','OpenRouter'],['groq','Groq'],['ollama','Ollama (this Mac)'],['lmstudio','LM Studio (this Mac)'],['custom','Custom endpoint']].map(([id,name])=>option(id,name,pref.provider)).join(''))}
     <label>Notes model (blank uses configured default)<input class="auth-input" data-processing="model" value="${esc(pref.model)}" placeholder="Model repo/path or cloud model ID"></label>
     <button type="button" class="button secondary small" data-processing-credentials>Configure Google credentials</button>
     <p class="muted">Add keys and local endpoints in Settings → Where models run. Gemini credentials are required for Gemini transcription. Thorough uses your selected MLX model; it does not download a larger model automatically.</p>
     </details>
-    <p class="muted">Saving a cloud choice authorizes automatic uploads after recording stops: speech audio to Gemini for cloud transcription; transcript, user notes, slide text and meeting context to the chosen notes provider. Cloud APIs may charge your account. Local choices stay on this Mac.</p>
+    <p class="muted">Saving a cloud choice authorizes automatic uploads after recording stops: speech audio to the cloud transcription you chose; transcript, user notes, slide text and meeting context to the chosen notes provider. Cloud APIs may charge your account. Local choices stay on this Mac.</p>
     ${manual ? '<label><input type="checkbox" data-processing="retranscribe"> Also retranscribe original audio (requires retained audio)</label>' : embedded ? '' : '<button type="button" class="button secondary small" data-save-processing>Save processing defaults</button>'}
   `;
   if (creds) markConfiguredProviders(creds.credentials || {});
@@ -126,7 +159,7 @@ async function loadProcessingControls(hostId, { manual = false, embedded = false
 // the key-free credentials status (credentials.presets).
 function markConfiguredProviders(creds) {
   const presets = creds?.presets || {};
-  $$('select[data-processing="provider"] option').forEach(option => {
+  $$('select[data-processing="provider"] option, select[data-processing="transcription"] option').forEach(option => {
     option.dataset.name = option.dataset.name || option.textContent;
     const status = presets[option.value];
     option.textContent = status ? `${option.dataset.name} · ${status.configured ? 'set up' : 'not set up'}` : option.dataset.name;

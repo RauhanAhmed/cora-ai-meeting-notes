@@ -159,7 +159,7 @@ if not sys.flags.ignore_environment and not os.environ.get("PYTHONPYCACHEPREFIX"
 PY
   mv "$REQ.next" "$REQ"  # last, so a failed install is never reused
 fi
-"$RUNTIME/bin/python3" -c "import $LOCAL_ML, numpy, requests, mcp, google.genai, cryptography.hazmat.bindings._rust; print('runtime imports OK')"
+"$RUNTIME/bin/python3" -c "import $LOCAL_ML, huggingface_hub, numpy, requests, mcp, google.genai, cryptography.hazmat.bindings._rust; print('runtime imports OK')"
 # Nothing in the runtime may need a library that only this Mac has.
 STRAY="$(find "$RUNTIME" -type f \( -name '*.so' -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' f; do
   otool -L "$f" | tail -n +3 | awk '{print $1}' | grep -E '^/(opt|usr/local)/' | sed "s#^#$f needs #" || true; done)"

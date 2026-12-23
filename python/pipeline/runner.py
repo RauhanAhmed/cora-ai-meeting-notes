@@ -16,6 +16,7 @@ import paths
 from .audio import audio_stream_count
 from .common import _parse_ts, _write_progress, format_ts
 from .config import resolve_whisper_model
+from . import local_engine
 from .llm import UNTRUSTED, _last_llm_stats
 from .notes import _markdown_bullets
 from .speakers import both_track_levels, read_tiles, side_of, timeline_name, track_sides, voice_changes, write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_ax_participants, attribute_speaker, resolve_other_participant_name
@@ -301,7 +302,9 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         # (see pipeline/romanize.py) before names and notes are derived.
         if any(romanize.DEVANAGARI.search(s["text"]) for s in aligned_segments):
             _write_progress(folder, "romanizing", "Converting to Romanized Hinglish...", percent=46)
-            stats = romanize.romanize_segments(aligned_segments, generate=lambda prompt: model.complete(
+            # On an Intel CPU the model takes longer over this than over the call; the rules are instant.
+            by_rules = model.local and local_engine.backend() == local_engine.CPU
+            stats = romanize.romanize_segments(aligned_segments, generate=None if by_rules else lambda prompt: model.complete(
                 prompt, system=UNTRUSTED, trace="romanize", template=romanize.INSTRUCTION, max_tokens=2000))
             print(f"[Local Pipeline] Romanization: {stats}", flush=True)
         # 2a-ii. Name remote turns the audio couldn't attribute.

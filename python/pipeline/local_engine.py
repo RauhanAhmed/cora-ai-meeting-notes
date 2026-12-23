@@ -24,7 +24,7 @@ MLX, CPU = "mlx", "cpu"
 LLM_DEFAULT = {MLX: "mlx-community/Qwen3-4B-Instruct-2507-4bit", CPU: "unsloth/Qwen3-4B-Instruct-2507-GGUF"}
 CPU_LLM_MODELS = [
     {"id": LLM_DEFAULT[CPU], "label": "Qwen3 4B (recommended)", "approx_size_gb": 2.5,
-     "tradeoff": "The same notes model Cora uses on Apple Silicon. Notes for a long call take several minutes on Intel."},
+     "tradeoff": "The same notes model Cora uses on Apple Silicon. On Intel, notes take far longer than the call itself; an AI provider you connect is much faster."},
 ]
 # Repo -> the one file of it to use: a GGUF repo holds the same model many times over.
 _NEMOTRON = "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf"

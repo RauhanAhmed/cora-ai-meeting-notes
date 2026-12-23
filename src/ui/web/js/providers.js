@@ -156,7 +156,8 @@ $('#byomSaveBtn')?.addEventListener('click', event => withProviderButton(event.c
   renderProviderTabs();
   selectProviderPreset(activeProviderPreset);
   markConfiguredProviders(providerCredentials);
-  showProviderMessage(true, 'Saved. Pick it under Processing & models to use it.');
+  const inUse = await offerProviderForNotes(activeProviderPreset);
+  showProviderMessage(true, inUse ? 'Saved. Cora writes your meeting notes with it.' : 'Saved. Pick it under Processing & models to use it.');
   toast('Saved');
 }));
 
