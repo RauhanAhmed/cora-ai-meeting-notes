@@ -19,6 +19,7 @@
 - **Echo fixed at its source**: the call's track starts up to a second after the mic's, and Cora ignored that when comparing and mixing them, so the end of what others said could count as you. Both tracks now share one clock, for old recordings too.
 - **Pick the speech engine** in setup, Settings or the recording bar's ⋯ menu: a model on this Mac, Gemini, Groq or OpenAI. Speech and notes can use different providers.
 - **Live captions with names** under the recording bar, one click away: a streaming model on this Mac, about 30 languages including Hindi, on Intel and Apple Silicon (16 GB of memory or more).
+- Installing with the one-line command or `make setup` also downloads the speech model (0.5 GB), so transcription and live captions are ready before the first call. `--no-model` skips it.
 - Local models can be downloaded in the Intel app: the download library was missing from it.
 - The recording bar can be shrunk or hidden; the menu bar icon brings it back.
 - Export has its own button at the top of a meeting.

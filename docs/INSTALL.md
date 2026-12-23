@@ -16,9 +16,9 @@ curl -fsSL https://raw.githubusercontent.com/mkdsrt10/cora-ai-meeting-notes/prod
 ```
 
 It downloads the latest release for your Mac's chip over HTTPS, checks it against the release's published SHA-256, copies
-the app into `/Applications` (or `~/Applications` if that isn't writable) and finishes. No `sudo`, and it
-never runs anything from the download. The script is short, so [read it first](../scripts/install.sh) if
-you like. Options: `--version v0.2.2`, `--dir PATH`, `--open`, `--dry-run`. Running it again updates the
+the app into `/Applications` (or `~/Applications` if that isn't writable), and has the installed app download its
+speech model (0.5 GB, from huggingface.co), so it is ready before your first call. No `sudo`. The script is short, so [read it first](../scripts/install.sh) if
+you like. Options: `--version v0.2.2`, `--dir PATH`, `--no-model`, `--open`, `--dry-run`. Running it again updates the
 app in place; your recordings and settings are kept.
 
 > ### Why isn't Cora "verified" by Apple?

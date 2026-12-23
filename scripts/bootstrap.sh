@@ -39,6 +39,9 @@ npm ci
 say "Building native helpers"
 make build-native
 
+say "Downloading the speech model (0.5 GB)"
+uv run --frozen --no-sync python python/fetch_model.py || echo "  not downloaded; Cora will fetch it when it is first needed"
+
 say "Installing git hooks"
 if command -v pre-commit >/dev/null || uv run --with pre-commit pre-commit --version >/dev/null 2>&1; then
   uv run --with pre-commit pre-commit install || true
