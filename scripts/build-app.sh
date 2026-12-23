@@ -194,7 +194,8 @@ fi
 
 say "Signing"
 APP_PY="$PWD/$APP/Contents/Resources/python-runtime"
-"$APP_PY/bin/python3" -m compileall -q --invalidation-mode unchecked-hash "$APP_PY/lib/python3.11/encodings" \
+# -E: sitecustomize would send these caches out of the app too.
+"$APP_PY/bin/python3" -E -m compileall -q --invalidation-mode unchecked-hash "$APP_PY/lib/python3.11/encodings" \
   "$APP_PY/lib/python3.11/site-packages/sitecustomize.py" "$APP_PY/lib/python3.11/site-packages/_distutils_hack"
 # Sign nested Mach-O files first (bundled Python, ffmpeg and helpers), then the app.
 find "$APP/Contents/Resources" -type f \( -name "*.so" -o -name "*.dylib" -o -perm -u+x \) -print0 \
