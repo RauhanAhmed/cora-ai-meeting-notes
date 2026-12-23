@@ -30,7 +30,6 @@ import credentials  # noqa: E402
 import plugin_host  # noqa: E402
 import recording_stage  # noqa: E402
 from diarization import (  # noqa: E402
-    LATEST_AUDIO_MODEL,
     speaker_profiles,
     timestamp_seconds,
 )
@@ -532,7 +531,7 @@ def dashboard_payload() -> dict[str, Any]:
         "plugins": {p["id"]: {"enabled": True} for p in plugin_host.views()},
         "ai_engine": {
             "available": credentials.is_available(),
-            "model": LATEST_AUDIO_MODEL,
+            "model": credentials.get_default_model(),
             "sends_original_audio": True,
             "speaker_diarization": True,
             "analysis_engine": "Google Vertex AI" if cred_status.get("provider") == "vertex" else "Google AI Studio",

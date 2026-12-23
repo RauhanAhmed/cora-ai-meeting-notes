@@ -17,7 +17,6 @@ import numpy as np
 
 import db
 from diarization import (
-    LATEST_AUDIO_MODEL,
     atomic_json,
     client_for_key,
     find_audio,
@@ -612,7 +611,9 @@ def resolve_archetype(mode_or_id: str | int | None, folder: Path, client=None) -
     return classify_meeting(folder, client)
 
 
-def coach(folder: Path, mode: str = "auto", speaker_id: str | None = None, model: str = LATEST_AUDIO_MODEL, client=None, goals: dict[str, Any] | None = None) -> dict[str, Any]:
+def coach(folder: Path, mode: str = "auto", speaker_id: str | None = None, model: str | None = None, client=None, goals: dict[str, Any] | None = None) -> dict[str, Any]:
+    import credentials
+    model = model or credentials.get_default_model()
     diarization = db.get_recording_data(folder.name, "diarization")
     if not diarization:
         raise FileNotFoundError("Run speaker separation first")

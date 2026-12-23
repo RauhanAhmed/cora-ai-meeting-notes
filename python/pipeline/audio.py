@@ -13,6 +13,17 @@ from typing import Optional
 from .config import _config
 
 
+@functools.lru_cache(maxsize=4)
+def aac_encoder(ffmpeg: str) -> str:
+    """Apple's AAC encoder where this ffmpeg has it: about 5x faster than
+    ffmpeg's own on Intel and closer to the source, with the same timing."""
+    try:
+        listed = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return "aac"
+    return "aac_at" if " aac_at " in listed else "aac"
+
+
 def probe_duration(path: Path) -> float:
     """Duration in seconds. Raises CorruptedAudioError when ffprobe cannot
     read the file, MissingDependencyError when ffprobe is not installed."""

@@ -13,6 +13,7 @@ import importlib.util
 import os
 import platform
 import subprocess
+import sys
 import threading
 from functools import lru_cache
 from pathlib import Path
@@ -130,7 +131,7 @@ def _load_speech(model_id: str) -> tuple[Any, Any]:
     global _speech
     if _speech is None or _speech[0] != model_id:
         import transcribe_cpp
-        release_speech()
+        _close_speech()
         transcribe_cpp.set_log_callback(lambda *_: None)
         with ai_trace.span("model_load", "speech.load", provider="transcribe_cpp", model=model_id):
             model = transcribe_cpp.Model(str(_gguf(model_id)))
@@ -138,12 +139,25 @@ def _load_speech(model_id: str) -> tuple[Any, Any]:
     return _speech[1], _speech[2]
 
 
-def release_speech() -> None:
+def _close_speech() -> None:
     global _speech
     if _speech is not None:
         _speech[1].close()
         _speech = None
         gc.collect()
+
+
+def release_speech() -> None:
+    """Give back the speech model's memory (about 1 GB) once a Recording is
+    transcribed; loading it again takes about a second."""
+    with _speech_lock:
+        _close_speech()
+    whisper = sys.modules.get("mlx_whisper.transcribe")
+    if whisper is not None and whisper.ModelHolder.model is not None:
+        from .config import _clear_mlx_cache
+        whisper.ModelHolder.model = whisper.ModelHolder.model_path = None
+        gc.collect()
+        _clear_mlx_cache()
 
 
 def transcribe_compact(audio_path: Path, terms: list[str], model_id: str) -> dict[str, Any]:

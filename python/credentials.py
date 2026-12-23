@@ -160,6 +160,22 @@ def detect_gcloud_project() -> Optional[str]:
         if val:
             return val.strip()
 
+    # gcloud's own files hold the answer. Its CLI takes a second of CPU to start,
+    # and this is asked every 30 s while the app is open, so it only runs for a
+    # custom configuration.
+    if not {"CLOUDSDK_CONFIG", "CLOUDSDK_ACTIVE_CONFIG_NAME"} & os.environ.keys():
+        home = Path.home() / ".config/gcloud"
+        try:
+            name = (home / "active_config").read_text().strip() or "default"
+            lines = (home / f"configurations/config_{name}").read_text().splitlines()
+        except OSError:
+            return None
+        for line in lines:
+            key, _, value = line.partition("=")
+            if key.strip() == "project" and value.strip():
+                return value.strip()
+        return None
+
     gcloud_bin = shutil.which("gcloud") or "/opt/homebrew/bin/gcloud"
     if Path(gcloud_bin).exists():
         try:
@@ -172,18 +188,6 @@ def detect_gcloud_project() -> Optional[str]:
                 return output
         except Exception:
             pass
-
-    # Check default config file directly
-    active_config_path = Path.home() / ".config/gcloud/active_config"
-    if active_config_path.exists():
-        cfg_name = active_config_path.read_text().strip() or "default"
-        cfg_file = Path.home() / f".config/gcloud/configurations/config_{cfg_name}"
-        if cfg_file.exists():
-            for line in cfg_file.read_text().splitlines():
-                if line.strip().startswith("project"):
-                    parts = line.split("=", 1)
-                    if len(parts) == 2:
-                        return parts[1].strip()
 
     return None
 

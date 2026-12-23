@@ -349,6 +349,11 @@ class AnthropicText(_Remote):
                  "finish_reason": data.get("stop_reason")})
 
 
+# Mechanical passes: at Gemini's default thinking, writing 80 tokens took 13 s.
+# Notes and speaker names keep the default.
+QUICK_PASSES = frozenset({"romanize", "template.select"})
+
+
 class GeminiText(_Remote):
     trace_provider = "gemini"
 
@@ -359,9 +364,19 @@ class GeminiText(_Remote):
         if self._client is None:
             import credentials
             self._client = credentials.build_gemini_client()
-        res = _retrying(lambda: self._client.models.generate_content(
-            model=self.model, contents=prompt,
-            config={"system_instruction": system or None, "max_output_tokens": max_tokens}), "gemini")
+        config: dict[str, Any] = {"system_instruction": system or None, "max_output_tokens": max_tokens}
+        quick = trace in QUICK_PASSES and self.model.startswith("gemini-3")
+
+        def call() -> Any:
+            if quick:
+                try:
+                    return self._client.models.generate_content(
+                        model=self.model, contents=prompt, config={**config, "thinking_config": {"thinking_level": "low"}})
+                except Exception as exc:
+                    if "thinking" not in str(exc).lower():
+                        raise
+            return self._client.models.generate_content(model=self.model, contents=prompt, config=config)
+        res = _retrying(call, "gemini")
         return (res.text.strip() if res and res.text else ""), gemini_usage(res)
 
 

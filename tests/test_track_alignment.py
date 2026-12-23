@@ -46,3 +46,13 @@ def test_every_mix_puts_the_call_where_it_was(recording, tmp_path, mix):
         track = 1
     start, end = sounding(audio.track_levels(out, track))
     assert np.allclose((start, end), (3.0, 4.0), atol=0.15)
+
+
+def test_the_archive_uses_apples_encoder_when_this_ffmpeg_has_it():
+    import shutil
+
+    from pipeline import audio
+    ffmpeg = shutil.which("ffmpeg")
+    listed = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True, text=True).stdout
+    assert audio.aac_encoder(ffmpeg) == ("aac_at" if " aac_at " in listed else "aac")
+    assert audio.aac_encoder("/nonexistent/ffmpeg") == "aac"

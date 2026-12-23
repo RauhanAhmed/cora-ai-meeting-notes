@@ -24,7 +24,6 @@ import db
 import credentials
 from people_matcher import extract_reference_clip, run_voice_match, PEOPLE_DIR
 
-LATEST_AUDIO_MODEL = credentials.get_default_model()
 AUDIO_SUFFIXES = {".m4a", ".mp3", ".wav", ".aiff", ".aif", ".mp4", ".caf", ".mov"}
 
 # Gemini's Files API infers a file's mime type from its extension. .mov and
@@ -425,11 +424,12 @@ def probe_audio_duration(path: Path) -> float:
     return float(json.loads(result.stdout)["format"]["duration"])
 
 
-def diarize_chunked(audio: Path, total_duration: float, chunk_size: int = 600, model: str = LATEST_AUDIO_MODEL, client=None) -> dict[str, Any]:
+def diarize_chunked(audio: Path, total_duration: float, chunk_size: int = 600, model: str | None = None, client=None) -> dict[str, Any]:
     """Process long audio recordings concurrently by slicing into 10-minute chunks,
     running parallel diarization across workers, and cleanly stitching chronological turns.
     """
     from concurrent.futures import ThreadPoolExecutor, as_completed
+    model = model or credentials.get_default_model()
 
     chunks = []
     start = 0.0
@@ -559,18 +559,20 @@ def render_call_summary_markdown(summary: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def diarize(folder: Path, model: str = LATEST_AUDIO_MODEL, client=None) -> dict[str, Any]:
+def diarize(folder: Path, model: str | None = None, client=None) -> dict[str, Any]:
     import ai_trace
     import post_processing
     source_audio = [find_audio(folder)]
+    model = model or credentials.get_default_model()
     with ai_trace.run("gemini_diarization", recording_id=folder.name, model=model):
         result = _diarize(folder, model, client)
     post_processing.finish(folder.name, source_audio)
     return result
 
 
-def _diarize(folder: Path, model: str = LATEST_AUDIO_MODEL, client=None) -> dict[str, Any]:
+def _diarize(folder: Path, model: str | None = None, client=None) -> dict[str, Any]:
     audio = find_audio(folder)
+    model = model or credentials.get_default_model()
     client = client or client_for_key("gemini.diarization.interact_with_audio")
 
     try:

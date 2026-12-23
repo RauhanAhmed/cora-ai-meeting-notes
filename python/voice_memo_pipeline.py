@@ -171,7 +171,7 @@ def clean_track_audio(src: Path, dst: Path) -> bool:
     sys_gain = min(-gap, MAX_BOOST_DB, max(0.0, -HEADROOM_DB - sys_peak)) if gap < 0 else 0.0
 
     ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
-    from pipeline.audio import ALIGN_TRACK
+    from pipeline.audio import ALIGN_TRACK, aac_encoder
     denoise = "afftdn=nr=20:nf=-45:tn=1"
     # The archived file MUST keep mic and system audio as two separate
     # tracks: speaker attribution ("You" vs. the other participants) is
@@ -188,7 +188,7 @@ def clean_track_audio(src: Path, dst: Path) -> bool:
         subprocess.run(
             [
                 ffmpeg, "-y", "-i", str(src), "-filter_complex", filter_complex,
-                "-map", "[a0]", "-map", "[a1]", "-c:a", "aac", "-b:a", "128k", str(dst),
+                "-map", "[a0]", "-map", "[a1]", "-c:a", aac_encoder(ffmpeg), "-b:a", "128k", str(dst),
             ],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
@@ -220,7 +220,7 @@ def build_playback_mix(src: Path, dst: Path) -> bool:
     leaking from your speakers into the mic doesn't double up."""
     if audio_stream_count(src) < 2:
         return False
-    from pipeline.audio import ALIGN_TRACK
+    from pipeline.audio import ALIGN_TRACK, aac_encoder
     ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
     # Both tracks are padded with silence and the output cut to the full
     # recording length: sidechaincompress ends when its sidechain does, so a
@@ -234,7 +234,7 @@ def build_playback_mix(src: Path, dst: Path) -> bool:
     try:
         subprocess.run(
             [ffmpeg, "-y", "-i", str(src), "-filter_complex", filter_complex, "-t", f"{probe_audio(src):.3f}",
-             "-map", "[a]", "-c:a", "aac", "-b:a", "128k", str(dst)],
+             "-map", "[a]", "-c:a", aac_encoder(ffmpeg), "-b:a", "128k", str(dst)],
             check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         return dst.exists() and dst.stat().st_size > 0

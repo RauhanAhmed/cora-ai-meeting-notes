@@ -211,28 +211,31 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
     asr = transcriber(profile)
     part_offsets = []
 
-    for idx, pfile in enumerate(part_files):
-        p_label = f" (Part {idx + 1}/{len(part_files)})" if len(part_files) > 1 else ""
-        _write_progress(folder, "transcribing", f"Transcribing audio{p_label}...", percent=15 + int(idx * 25 / len(part_files)))
-        def prompt_for(start: float, end: float, offset: float = current_time_offset) -> str:
-            chunk_prompt = context.prompt(start + offset, end + offset)
-            context.record(start + offset, end + offset, chunk_prompt)
-            return chunk_prompt
+    try:
+        for idx, pfile in enumerate(part_files):
+            p_label = f" (Part {idx + 1}/{len(part_files)})" if len(part_files) > 1 else ""
+            _write_progress(folder, "transcribing", f"Transcribing audio{p_label}...", percent=15 + int(idx * 25 / len(part_files)))
+            def prompt_for(start: float, end: float, offset: float = current_time_offset) -> str:
+                chunk_prompt = context.prompt(start + offset, end + offset)
+                context.record(start + offset, end + offset, chunk_prompt)
+                return chunk_prompt
 
-        p_segs, p_dur, p_speech = asr.transcribe(pfile, prompt=prompt, keep_audio_in=(folder if idx == 0 else None),
-                                                 prompt_for=prompt_for, context=context, offset=current_time_offset,
-                                                 cuts=voice_changes(part_tiles[idx][0], part_levels[idx]))
-        part_offsets.append(current_time_offset)
-        for s in p_segs:
-            raw_segments.append({
-                **s,
-                "part": idx,
-                "start": float(s.get("start", 0.0)) + current_time_offset,
-                "end": float(s.get("end", 0.0)) + current_time_offset,
-            })
-        current_time_offset += p_dur
-        total_audio_duration += p_dur
-        total_speech_duration += p_speech
+            p_segs, p_dur, p_speech = asr.transcribe(pfile, prompt=prompt, keep_audio_in=(folder if idx == 0 else None),
+                                                     prompt_for=prompt_for, context=context, offset=current_time_offset,
+                                                     cuts=voice_changes(part_tiles[idx][0], part_levels[idx]))
+            part_offsets.append(current_time_offset)
+            for s in p_segs:
+                raw_segments.append({
+                    **s,
+                    "part": idx,
+                    "start": float(s.get("start", 0.0)) + current_time_offset,
+                    "end": float(s.get("end", 0.0)) + current_time_offset,
+                })
+            current_time_offset += p_dur
+            total_audio_duration += p_dur
+            total_speech_duration += p_speech
+    finally:
+        local_engine.release_speech()
 
     audio_duration = total_audio_duration
     speech_duration = total_speech_duration

@@ -6,7 +6,6 @@ import re
 import time
 
 from api.router import route
-from diarization import LATEST_AUDIO_MODEL
 from diarization import atomic_json
 from diarization import diarize as gemini_diarize
 from diarization import speaker_profiles
@@ -369,7 +368,7 @@ def _process_recording(req, path: str, body: dict) -> None:
             "engine": "local_mlx_hinglish"
         })
     else:
-        result = gemini_diarize(folder, model=LATEST_AUDIO_MODEL)
+        result = gemini_diarize(folder)
         return req.send_json({"ok": True, "recording_id": folder.name, "diarization": result,
                               "speaker_profiles": speaker_profiles(result)})
 
