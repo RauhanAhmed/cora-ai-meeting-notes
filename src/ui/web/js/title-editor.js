@@ -110,6 +110,7 @@ function setupTitleEditor() {
       trackAction('rename_meeting');
       detailTitle.textContent = newTitle;
       selectedDetail.title = newTitle;
+      const viewTitle = $('#viewTitle'); if (viewTitle) viewTitle.textContent = newTitle;
       try {
         await api('/api/recording/title', {
           method: 'POST',
@@ -125,6 +126,7 @@ function setupTitleEditor() {
         toast(err.message, true);
         detailTitle.textContent = prevTitle;
         selectedDetail.title = prevTitle;
+        const viewTitle = $('#viewTitle'); if (viewTitle) viewTitle.textContent = prevTitle;
       }
     }
   }

@@ -41,7 +41,7 @@ function renderModelSetupList(options, currentId){
   host.innerHTML = options.map(o => `
     <div class="model-select-card" data-model-id="${esc(o.id)}">
       <div class="model-select-info">
-        <h4>${esc(o.label)}${o.id === currentId ? ' <span class="muted">(current)</span>' : ''}</h4>
+        <h3>${esc(o.label)}${o.id === currentId ? ' <span class="muted">(current)</span>' : ''}</h3>
         <p>${esc(o.tradeoff || '')}</p>
       </div>
       <div class="model-setup-action"></div>

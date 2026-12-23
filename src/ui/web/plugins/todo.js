@@ -7,12 +7,23 @@ registerView('todo', {onShow: renderTodoView});
 let todoTab = 'open';
 const todoSelected = new Set();
 
+function todoRecordingTitle(item){
+  const rec = Array.isArray(data?.recordings) ? data.recordings.find(r => r.id === item.recording_id) : null;
+  const label = rec?.title || item.recording_title || '';
+  if(label && label !== item.recording_id) return label;
+  return 'Untitled meeting';
+}
+
 function todoRow(item){
+  const title = todoRecordingTitle(item);
   return `<div class="session-row todo-row${item.done ? ' todo-done' : ''}" style="grid-template-columns:auto auto 1fr auto">
     <input type="checkbox" data-todo-select="${esc(item.id)}"${todoSelected.has(item.id) ? ' checked' : ''} aria-label="Select" title="Select to send">
-    <input type="checkbox" data-track="tick_todo" data-todo-id="${esc(item.id)}"${item.done ? ' checked' : ''} aria-label="Done">
-    <div><h4>${esc(item.text)}</h4>${item.owner || item.due ? `<p class="muted">${esc([item.owner && `Owner: ${item.owner}`, item.due && `Due: ${item.due}`].filter(Boolean).join(' · '))}</p>` : ''}</div>
-    <button type="button" class="button secondary small" data-open-id="${esc(item.recording_id)}">${esc(item.recording_title)} · ${fmtDate(item.recorded_at)}</button>
+    <input type="checkbox" data-track="tick_todo" data-todo-id="${esc(item.id)}"${item.done ? ' checked' : ''} aria-label="Mark done">
+    <div class="todo-body"><div class="todo-text">${esc(item.text)}</div>${item.owner || item.due ? `<p class="muted">${esc([item.owner && `Owner: ${item.owner}`, item.due && `Due: ${item.due}`].filter(Boolean).join(' · '))}</p>` : ''}</div>
+    <button type="button" class="todo-source" data-open-id="${esc(item.recording_id)}" title="Open ${esc(title)}">
+      <span class="todo-source-title">${esc(title)}</span>
+      <span class="todo-source-date">${esc(fmtDate(item.recorded_at))}</span>
+    </button>
   </div>`;
 }
 

@@ -198,7 +198,7 @@ async function renderSettingsModels(){
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 013 3v6a3 3 0 01-6 0V5a3 3 0 013-3z"/><path d="M19 10v1a7 7 0 01-14 0v-1M12 18v4M9 22h6"/></svg>
         </div>
         <div><div class="model-title">Transcription</div><div class="model-sub">${esc(res.whisper_options?.[0]?.tradeoff || '')}</div></div>
-        <select id="settingsWhisperModel">${whisperRows}</select>
+        <select id="settingsWhisperModel" aria-label="Transcription model">${whisperRows}</select>
         <div id="settingsWhisperModelAction" style="margin-left:8px"></div>
       </div>
       <div class="settings-model-row">
@@ -206,7 +206,7 @@ async function renderSettingsModels(){
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19V6a2 2 0 012-2h9l5 5v10a2 2 0 01-2 2H6a2 2 0 01-2-2z"/><path d="M9 15h6M9 11h6"/></svg>
         </div>
         <div><div class="model-title">Notes &amp; summaries</div><div class="model-sub">Used for structured notes and multi-format summaries</div></div>
-        <select id="settingsLiquidModel">${liquidRows}</select>
+        <select id="settingsLiquidModel" aria-label="Notes and summaries model">${liquidRows}</select>
       </div>
       <div class="settings-model-row disabled">
         <div class="settings-model-icon">
@@ -362,7 +362,7 @@ async function renderNotificationsList(){
     host.innerHTML = items.length ? items.map(n => `
       <div class="model-select-card">
         <div class="model-select-info">
-          <h4>${esc(n.title || 'Cora')} <span class="stage-pill ${LOG_LEVEL_CLASS[n.level] || ''}" style="font-size:10px">${esc(n.level || 'info')}</span></h4>
+          <h3>${esc(n.title || 'Cora')} <span class="stage-pill ${LOG_LEVEL_CLASS[n.level] || ''}" style="font-size:10px">${esc(n.level || 'info')}</span></h3>
           <p>${esc(n.body || '')}</p>
           <small class="muted">${esc(n.created_at || '')}</small>
         </div>
@@ -382,7 +382,7 @@ async function renderLogFilesList(){
     host.innerHTML = files.length ? files.map(f => `
       <div class="model-select-card" data-log-name="${esc(f.name)}">
         <div class="model-select-info">
-          <h4>${esc(f.name)}${f.is_error_log ? ' <span class="stage-pill needs_diarization" style="font-size:10px">error log</span>' : ''}</h4>
+          <h3>${esc(f.name)}${f.is_error_log ? ' <span class="stage-pill needs_diarization" style="font-size:10px">error log</span>' : ''}</h3>
           <p class="muted">${fmtBytes(f.size_bytes)} · updated ${esc(f.modified_at || '')}</p>
         </div>
         <div class="model-setup-action"><button class="button small" data-view-log="${esc(f.name)}">View</button></div>

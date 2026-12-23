@@ -15,7 +15,7 @@ function renderMemory(){
   const rows = memoryTerms.filter(t => !query || t.term.toLowerCase().includes(query));
   $('#memoryRows').innerHTML = rows.map(t => `
     <div class="session-row">
-      <div><h4>${esc(t.term)}</h4></div>
+      <div><div class="memory-term">${esc(t.term)}</div></div>
       <span>${esc(t.weight)}</span>
       <span>${esc(t.source || '')}</span>
       <span>${t.last_seen ? fmtDate(t.last_seen) : '—'}</span>

@@ -18,6 +18,15 @@ async function loadSelectedRecording(id){
     $('#detailTitle').textContent = selectedDetail.title;
     const input = $('#editTitleInput');
     if (input) input.value = selectedDetail.title || '';
+    const viewTitle = $('#viewTitle');
+    const viewSubtitle = $('#viewSubtitle');
+    if (viewTitle) viewTitle.textContent = selectedDetail.title || 'Recording';
+    if (viewSubtitle) {
+      const meta = [];
+      if (selectedDetail.recorded_at) meta.push(fmtDate(selectedDetail.recorded_at));
+      if (selectedDetail.duration_seconds) meta.push(fmtDuration(selectedDetail.duration_seconds));
+      viewSubtitle.textContent = meta.join(' · ') || 'Recording details';
+    }
   }
   loadNotepad();
   if ($('[data-notepad-tab="processing"]')?.classList.contains('active')) loadProcessingHistory();

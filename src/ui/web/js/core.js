@@ -68,7 +68,7 @@ async function renderPeople(){
   const { people } = await api('/api/people');
   host.innerHTML = people.length ? people.map(p => `
     <div class="session-row" data-open-person="${esc(p.id)}" role="button" tabindex="0" style="grid-template-columns:2fr 1fr 1fr auto">
-      <div><h4>${esc(p.name)}${p.is_self ? ' <span class="stage-pill coached">You</span>' : ''}</h4><p>${esc([p.role, p.organization].filter(Boolean).join(' · ') || 'No role set')}</p></div>
+      <div><div class="person-name">${esc(p.name)}${p.is_self ? ' <span class="stage-pill coached">You</span>' : ''}</div><p>${esc([p.role, p.organization].filter(Boolean).join(' · ') || 'No role set')}</p></div>
       <span>${esc((p.tags||[]).join(', ')) || '—'}</span>
       <span>${p.recordings_count || 0} recording${p.recordings_count === 1 ? '' : 's'}</span>
       <span>›</span>
@@ -95,14 +95,14 @@ async function openPerson(id){
     </article>
     <article class="panel" id="personAccounts" style="margin-top:16px" hidden></article>
     <article class="panel" style="margin-top:16px">
-      <span class="kicker">SEEN IN</span><h3>${recordings.length} recording${recordings.length === 1 ? '' : 's'}</h3>
+      <span class="kicker">SEEN IN</span><h2>${recordings.length} recording${recordings.length === 1 ? '' : 's'}</h2>
       ${recordings.length ? `<div style="display:flex; flex-direction:column; gap:8px; margin-top:12px">${recordings.map(r => `
         <div data-open-id="${esc(r.id)}" role="button" tabindex="0" style="display:flex; justify-content:space-between; padding:10px 0; border-top:1px solid var(--hairline); cursor:pointer">
           <span>${esc(r.title)}</span><small class="muted">${fmtDate(r.recorded_at)} · ${esc(r.confidence)}${r.confirmed ? ' · confirmed' : ''}</small>
         </div>`).join('')}</div>` : '<p class="muted">Not yet matched in any recording.</p>'}
     </article>
     ${otherPeople.length ? `<article class="panel" style="margin-top:16px">
-      <span class="kicker">DUPLICATE?</span><h3>Merge into another person</h3>
+      <span class="kicker">DUPLICATE?</span><h2>Merge into another person</h2>
       <p class="muted">If this is the same person as someone else in the list, merge their recordings here and remove this entry.</p>
       <div class="workflow-controls" style="margin-top:12px; display:flex; gap:12px">
         <select id="mergeTarget">${otherPeople.map(p => `<option value="${esc(p.id)}">${esc(p.name)}</option>`).join('')}</select>

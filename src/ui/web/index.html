@@ -282,14 +282,14 @@
     <section class="view active" id="view-recordings">
       <div class="filters-bar">
         <input id="sessionSearch" class="filters-search" type="search" placeholder="Search sessions & summaries…">
-        <select id="folderFilterSelect" title="Folder"><option value="">All folders</option></select>
-        <select id="stageFilter" title="Stage"><option value="">All stages</option></select>
-        <select id="meetingTypeFilter" title="Meeting type"><option value="">All meeting types</option></select>
-        <select id="personFilter" title="Person"><option value="">Anyone</option></select>
+        <select id="folderFilterSelect" title="Folder" aria-label="Filter by folder"><option value="">All folders</option></select>
+        <select id="stageFilter" title="Stage" aria-label="Filter by stage"><option value="">All stages</option></select>
+        <select id="meetingTypeFilter" title="Meeting type" aria-label="Filter by meeting type"><option value="">All meeting types</option></select>
+        <select id="personFilter" title="Person" aria-label="Filter by person"><option value="">Anyone</option></select>
         <span class="filters-date-range">
-          <input id="dateFromFilter" type="date" title="From date">
+          <input id="dateFromFilter" type="date" title="From date" aria-label="From date">
           <span>–</span>
-          <input id="dateToFilter" type="date" title="To date">
+          <input id="dateToFilter" type="date" title="To date" aria-label="To date">
         </span>
       </div>
       <div class="session-table"><div class="table-head"><span>SESSION</span><span>STAGE</span><span>DURATION</span><span></span></div><div id="sessionRows"></div></div>
@@ -318,7 +318,7 @@
         <div class="notepad-header-row">
           <div class="notepad-chip-row">
             <div id="notepadInfoChips" class="notepad-info-chips"></div>
-            <select id="notepadFolder" class="notepad-folder-select"><option value="">No folder</option></select>
+            <select id="notepadFolder" class="notepad-folder-select" aria-label="Folder"><option value="">No folder</option></select>
             <button class="button secondary small" id="notepadOpenFolderBtn" data-open-recording-folder="" style="display:none" title="Open this recording's folder in Finder — audio, transcript, and everything else">📁 Open Folder</button>
             <button class="button secondary small" id="notepadReprocessBtn" style="display:none" title="Re-run transcription and notes generation from the original audio — the current transcript and notes are archived first, so this is safe to redo">🔁 Retranscribe &amp; Re-summarize</button>
             <button class="button secondary small" id="notepadAiSummarizeBtn" style="display:none" title="Generate or refine executive notes using Claude 3.7, GPT-4o, Gemini, or Local Qwen">✨ Re-summarize with LLM</button>
@@ -420,7 +420,7 @@
           <div class="notepad-status" id="notepadSaveStatus"></div>
         </div>
         <div class="notepad-panel" data-notepad-panel="processing" hidden>
-          <div class="processing-history-header"><div><h3>Processing history</h3><p class="muted">Model calls and measured usage, grouped by run. Logs stay on this Mac.</p></div><button type="button" class="button secondary small" id="refreshProcessingHistory">Refresh</button></div>
+          <div class="processing-history-header"><div><h2>Processing history</h2><p class="muted">Model calls and measured usage, grouped by run. Logs stay on this Mac.</p></div><button type="button" class="button secondary small" id="refreshProcessingHistory">Refresh</button></div>
           <div id="processingHistory" aria-live="polite"></div>
         </div>
         <div class="notepad-panel" data-notepad-panel="participants" hidden>
@@ -440,7 +440,7 @@
           <div id="notepadTranscript" class="notepad-readonly notepad-clean-text">Transcript appears here once the recording finishes processing.</div>
         </div>
         <div class="notepad-ask-row">
-          <input type="text" class="notepad-ask-input" placeholder="Ask anything about this meeting…" disabled title="Coming soon — will search this meeting's transcript and notes">
+          <input type="text" class="notepad-ask-input" placeholder="Ask anything about this meeting…" aria-label="Ask anything about this meeting" disabled title="Coming soon — will search this meeting's transcript and notes">
           <span class="badge">Coming soon</span>
         </div>
       </div>
@@ -449,7 +449,7 @@
 
     <section class="view" id="view-people">
       <form id="createPersonForm" class="panel" style="margin-bottom:20px">
-        <h3>Add a person</h3>
+        <h2>Add a person</h2>
         <div class="speaker-fields">
           <input id="createPersonName" name="name" placeholder="Name" aria-label="Person name" required maxlength="200">
           <input id="createPersonRole" name="role" placeholder="Role (optional)" aria-label="Role">
@@ -496,7 +496,7 @@
         <div class="settings-content">
 
           <div class="settings-panel" data-settings-content="profile">
-            <h1 class="settings-title">Profile</h1>
+            <h2 class="settings-title">Profile</h2>
             <p class="settings-sub">Used to auto-confirm your voice on recordings, and as context for summaries.</p>
             <div class="settings-field"><label for="settingsName">Name</label><input type="text" id="settingsName" placeholder="Your name"></div>
             <div class="settings-field"><label for="settingsProfession">Profession or role</label><input type="text" id="settingsProfession" placeholder="e.g. Engineering Manager"></div>
@@ -509,7 +509,7 @@
           </div>
 
           <div class="settings-panel" data-settings-content="preferences" hidden>
-            <h1 class="settings-title">Preferences</h1>
+            <h2 class="settings-title">Preferences</h2>
             <p class="settings-sub">General behavior.</p>
             <div class="settings-row">
               <div><strong>Keep source audio after processing</strong><small>Off deletes the recording once its transcript and summary are ready — this also removes playback/seek for that meeting.</small></div>
@@ -530,7 +530,7 @@
           </div>
 
           <div class="settings-panel" data-settings-content="recording" hidden>
-            <h1 class="settings-title">Recording</h1>
+            <h2 class="settings-title">Recording</h2>
             <p class="settings-sub">Which microphone records your side of the call. System default follows the input chosen in macOS when each recording starts.</p>
             <div class="settings-field">
               <label for="settingsMicrophone">Microphone</label>
@@ -542,21 +542,21 @@
           </div>
 
           <div class="settings-panel" data-settings-content="meeting-types" hidden>
-            <h1 class="settings-title">Meeting types</h1>
+            <h2 class="settings-title">Meeting types</h2>
             <p class="settings-sub">Select any that apply — shapes the default suggestions when you start a new meeting.</p>
             <div id="settingsMeetingTypes" class="onboarding-checklist"></div>
             <button class="button primary" id="settingsMeetingTypesSave" style="align-self:flex-start;margin-top:16px">Save</button>
           </div>
 
           <div class="settings-panel" data-settings-content="models" hidden>
-            <h1 class="settings-title">Transcription &amp; notes</h1>
+            <h2 class="settings-title">Transcription &amp; notes</h2>
             <p class="settings-sub">Choose the processing defaults used after recording stops, and configure local models. You can override these choices for any manual run.</p>
             <div id="settingsProcessing" class="processing-controls"></div>
             <div id="settingsModelRows" class="settings-model-rows"></div>
           </div>
 
           <div class="settings-panel" data-settings-content="cloud-models" hidden>
-            <h1 class="settings-title">AI providers</h1>
+            <h2 class="settings-title">AI providers</h2>
             <p class="settings-sub">Local (Ollama, LM Studio, on-device) keeps meetings on your Mac. Hosted providers receive the transcript.</p>
 
             <h2 class="settings-section-title">Bring your own key</h2>
@@ -609,25 +609,25 @@
           </div>
 
           <div class="settings-panel" data-settings-content="mcp" hidden>
-            <h1 class="settings-title">Claude Desktop &amp; ChatGPT (MCP)</h1>
+            <h2 class="settings-title">Claude Desktop &amp; ChatGPT (MCP)</h2>
             <p class="settings-sub">Cora includes a built-in Model Context Protocol (MCP) server. Point Claude Desktop, Cursor, Windsurf, or ChatGPT to query your transcripts, search decisions, and draft follow-ups with frontier models.</p>
             
             <div style="margin-top:16px;">
-              <h4>Claude Desktop Configuration</h4>
+              <h3>Claude Desktop Configuration</h3>
               <p class="muted" style="margin:4px 0 8px;">Add this block to <code>~/Library/Application Support/Claude/claude_desktop_config.json</code>:</p>
               <pre class="notepad-readonly" id="mcpClaudeConfigJson" style="font-size:11px;padding:10px;border-radius:6px;background:var(--surface-2);border:1px solid var(--hairline);"></pre>
               <button class="button secondary small" id="copyMcpClaudeBtn" style="margin-top:8px">📋 Copy Claude Desktop Config</button>
             </div>
 
             <div style="margin-top:20px;">
-              <h4>Cursor / Windsurf IDE</h4>
+              <h3>Cursor / Windsurf IDE</h3>
               <p class="muted" style="margin:4px 0 8px;">Add to your project's <code>.cursor/mcp.json</code>:</p>
               <pre class="notepad-readonly" id="mcpCursorConfigJson" style="font-size:11px;padding:10px;border-radius:6px;background:var(--surface-2);border:1px solid var(--hairline);"></pre>
               <button class="button secondary small" id="copyMcpCursorBtn" style="margin-top:8px">📋 Copy Cursor Config</button>
             </div>
 
             <div style="margin-top:20px;">
-              <h4>Claude Code CLI</h4>
+              <h3>Claude Code CLI</h3>
               <p class="muted" style="margin:4px 0 8px;">Run this one-liner in your terminal:</p>
               <pre class="notepad-readonly" id="mcpClaudeCodeCmd" style="font-size:11px;padding:8px 10px;border-radius:6px;background:var(--surface-2);border:1px solid var(--hairline);"></pre>
               <button class="button secondary small" id="copyMcpCliBtn" style="margin-top:8px">📋 Copy Command</button>
@@ -635,23 +635,23 @@
           </div>
 
           <div class="settings-panel" data-settings-content="privacy" hidden>
-            <h1 class="settings-title">Data &amp; privacy</h1>
+            <h2 class="settings-title">Data &amp; privacy</h2>
             <p class="settings-sub">Cora's coaching plugin is the only part that calls a cloud API — see plugins/coaching/README.md.</p>
             <div class="storage-grid"><article><span>Archive size</span><strong id="archiveSize">—</strong></article><article><span>Audio size</span><strong id="audioSize">—</strong></article><article><span>Free space</span><strong id="storageFree">—</strong></article><article><span>Estimated runway</span><strong id="storageDays">—</strong></article></div>
             <button class="button secondary" id="settingsOpenFolder">Open local data folder</button>
           </div>
 
           <div class="settings-panel" data-settings-content="beta" hidden>
-            <h1 class="settings-title">Beta</h1>
+            <h2 class="settings-title">Beta</h2>
             <p class="settings-sub">Help the Cora team improve the beta. What is sent, where it goes, who sees it and how to stop: <a href="https://github.com/mkdsrt10/cora-ai-meeting-notes/blob/production/docs/BETA_POLICY.md" target="_blank" rel="noopener">the beta policy (docs/BETA_POLICY.md)</a>.</p>
             <div class="settings-row">
               <div><strong>Share usage and sample recordings with the Cora team</strong><small>Usage events, every Recording you rate, and about one in four Recordings under an hour. See <a href="https://github.com/mkdsrt10/cora-ai-meeting-notes/blob/production/docs/BETA_POLICY.md" target="_blank" rel="noopener">docs/BETA_POLICY.md</a>.</small></div>
-              <label class="switch"><input type="checkbox" id="settingsShareUsage"><span class="slider"></span></label>
+              <label class="switch"><input type="checkbox" id="settingsShareUsage" aria-label="Share usage and sample recordings with the Cora team"><span class="slider"></span></label>
             </div>
             <p class="settings-sub" id="settingsShareStatus" hidden></p>
             <div class="settings-field"><label for="settingsBetaName">Your name for the Cora team</label><input type="text" id="settingsBetaName" maxlength="100" placeholder="Optional, e.g. Priya"></div>
             <button class="button secondary" id="settingsShowShared" type="button" style="align-self:flex-start">Show what Cora shares</button>
-            <h4 style="margin-top:24px">Send feedback</h4>
+            <h3 style="margin-top:24px">Send feedback</h3>
             <p class="muted" style="margin:4px 0 8px;">Anything not tied to one Recording: a bug, an idea, what works. A thumbs up or down is optional.</p>
             <div class="feedback-row">
               <button type="button" class="feedback-thumb" data-general-rating="up" title="Something good" aria-label="Thumbs up">👍</button>
@@ -663,32 +663,32 @@
               <span class="muted feedback-count" id="settingsFeedbackCount">0/500</span>
               <button type="button" class="button small" id="settingsFeedbackSend" disabled>Send</button>
             </div>
-            <h4 style="margin-top:24px">Ideas and bugs on GitHub</h4>
+            <h3 style="margin-top:24px">Ideas and bugs on GitHub</h3>
             <p class="muted" style="margin:4px 0 8px;">Public issues others can 👍. Never paste meeting content or customer names there.</p>
             <div class="feedback-row" id="githubLinks">
               <a class="button secondary small" href="https://github.com/mkdsrt10/cora-ai-meeting-notes/issues/new?template=feature_request.yml" target="_blank" rel="noopener" data-track="request_feature">Request a feature</a>
               <a class="button secondary small" href="https://github.com/mkdsrt10/cora-ai-meeting-notes/issues/new?template=bug_report.yml" target="_blank" rel="noopener" data-track="report_bug">Report a bug</a>
               <a class="button secondary small" href="https://github.com/mkdsrt10/cora-ai-meeting-notes" target="_blank" rel="noopener" data-track="open_github">★ Star on GitHub</a>
             </div>
-            <h4 style="margin-top:24px">Audio on this Mac</h4>
+            <h3 style="margin-top:24px">Audio on this Mac</h3>
             <p class="muted" style="margin:4px 0 8px;">Older audio is removed first; transcripts and notes are kept.</p>
             <div class="settings-field"><label for="settingsAudioRetentionDays">Keep audio for (days)</label><input type="number" id="settingsAudioRetentionDays" min="1" step="1"></div>
             <div class="settings-field"><label for="settingsAudioCapMb">Keep at most (MB of audio)</label><input type="number" id="settingsAudioCapMb" min="50" step="50"></div>
           </div>
 
           <div class="settings-panel" data-settings-content="logs" hidden>
-            <h1 class="settings-title">Notifications &amp; logs</h1>
+            <h2 class="settings-title">Notifications &amp; logs</h2>
             <p class="settings-sub">A record of what Cora has shown you and the pipeline's own logs — useful for spotting failures after the fact, or sending to support.</p>
             <p class="muted detect-hint" data-detect-hint hidden></p>
 
-            <h4 style="margin-top:20px">Recent notifications</h4>
+            <h3 style="margin-top:20px">Recent notifications</h3>
             <div id="notificationsList" class="settings-model-rows"><p class="muted">Loading…</p></div>
 
-            <h4 style="margin-top:24px">Log files</h4>
+            <h3 style="margin-top:24px">Log files</h3>
             <div id="logFilesList" class="settings-model-rows"><p class="muted">Loading…</p></div>
             <pre class="notepad-readonly" id="logFileViewer" style="display:none;font-size:11px;padding:10px;border-radius:6px;background:var(--surface-2);border:1px solid var(--hairline);max-height:320px;overflow:auto;margin-top:10px;"></pre>
 
-            <h4 style="margin-top:24px">Send logs</h4>
+            <h3 style="margin-top:24px">Send logs</h3>
             <p class="muted" style="margin:4px 0 8px;">Bundles recent notifications and pipeline logs into a zip. Nothing is sent anywhere unless you set a server URL below (e.g. a Tailscale address you control) and click Send — otherwise it's just saved locally for you to pick up.</p>
             <div class="settings-field"><label for="settingsLogUploadUrl">Log upload server URL (optional)</label><input type="text" id="settingsLogUploadUrl" placeholder="http://100.x.x.x:8080/ingest"></div>
             <div style="display:flex;gap:8px;margin-top:8px">

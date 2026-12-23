@@ -37,7 +37,7 @@ function renderProcessingRun(run, calls, open) {
     ${run.error ? `<p class="processing-error">${esc(run.error)}</p>` : ''}
     <div class="processing-run-metrics"><span>${calls.length} recorded events</span><span>Reported tokens: ${tokens('input_tokens')} in / ${tokens('output_tokens')} out</span><span>Metal peak: ${memory.length ? processingMetric(Math.max(...memory.map(c=>c.peak_memory_mb)),' MB') : '—'}</span><span>${esc(costText)}</span></div>
     ${run.process_peak_rss_mb != null ? `<p class="muted">Process lifetime peak RSS: ${processingMetric(run.process_peak_rss_mb,' MB')}</p>` : ''}
-    ${calls.length ? `<div class="processing-table-scroll"><table class="processing-table"><thead><tr><th>Call / status</th><th>Provider / model</th><th>Start</th><th>Duration</th><th>Tokens in / out</th><th>Throughput</th><th>Metal peak</th><th>Cost (USD)</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No completed model calls recorded yet. Refresh while processing.</p>'}
+    ${calls.length ? `<div class="processing-table-scroll" tabindex="0" role="region" aria-label="Processing calls"><table class="processing-table"><thead><tr><th>Call / status</th><th>Provider / model</th><th>Start</th><th>Duration</th><th>Tokens in / out</th><th>Throughput</th><th>Metal peak</th><th>Cost (USD)</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="muted">No completed model calls recorded yet. Refresh while processing.</p>'}
   </details>`;
 }
 

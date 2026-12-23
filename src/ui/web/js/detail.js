@@ -463,7 +463,7 @@ function renderMarkdownSubset(markdown){
     if(!line){ continue; }
     if(line.startsWith('## ')){
       closeList();
-      html += `<h4>${inline(line.slice(3))}</h4>`;
+      html += `<h2>${inline(line.slice(3))}</h2>`;
     } else if(line.startsWith('- ')){
       if(!listOpen){ html += '<ul>'; listOpen = true; }
       html += `<li>${inline(line.slice(2))}</li>`;
