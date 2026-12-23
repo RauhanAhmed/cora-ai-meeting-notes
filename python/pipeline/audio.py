@@ -217,6 +217,26 @@ def track_mean_volume(audio_path: Path, track_index: int, start_sec: float, end_
         return -100.0
 
 
+def track_levels(audio_path: Path, track_index: int, step: float = 0.1) -> list[float]:
+    """Loudness in dB of one audio track, one value per `step` seconds, decoded
+    in a single pass. [] if the track is missing or can't be read."""
+    import numpy as np
+
+    ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+    rate = 8000
+    try:
+        raw = subprocess.run([ffmpeg, "-v", "error", "-i", str(audio_path), "-map", f"0:a:{track_index}", "-ac", "1",
+                              "-ar", str(rate), "-f", "s16le", "-"], capture_output=True, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    size = int(rate * step)
+    samples = np.frombuffer(raw[:len(raw) // (2 * size) * 2 * size], dtype="<i2").reshape(-1, size)
+    if not len(samples):
+        return []
+    rms = np.sqrt(np.mean((samples.astype(np.float32) / 32768) ** 2, axis=1))
+    return [float(x) for x in 20 * np.log10(np.maximum(rms, 1e-5))]
+
+
 def build_trimmed_audio(audio_path: Path, speech_segments: list[tuple[float, float]]) -> tuple[Path, list[tuple[float, float, float]]]:
     """Extract each speech stretch and concatenate them into one continuous
     16kHz mono WAV. Returns (trimmed_path, mapping), where mapping is a list

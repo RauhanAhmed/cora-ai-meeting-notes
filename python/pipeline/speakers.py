@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 import db
 from participants import _BAD_PARTICIPANT_WORDS, clean_and_validate_participant, same_person_name  # noqa: F401
-from .audio import audio_stream_count, track_mean_volume
+from .audio import audio_stream_count, track_levels, track_mean_volume
 from .common import _parse_ts, _write_progress
 
 
@@ -60,6 +60,54 @@ def load_accessibility_timeline(folder: Path) -> list[dict[str, Any]]:
 
 
 
+
+
+MAX_TILE_DELAY = 2.5
+
+
+def tile_delay(timeline: list[dict[str, Any]], mic: list[float], call: list[float], step: float = 0.1) -> float:
+    """Seconds the tiles light up after the voice they mark, measured from this
+    Recording: the shift at which "someone else is lit" best matches the call
+    track being loud, and "you are lit" the mic alone being loud. Call apps
+    differ (Slack ran about 1.3 s late), so it is measured, not assumed.
+    0.0 when there is too little speech, or no shift clearly fits better."""
+    import numpy as np
+
+    n = min(len(mic), len(call))
+    if not timeline or n * step < 20:
+        return 0.0
+    mic_db, call_db = np.array(mic[:n]), np.array(call[:n])
+    voices = {False: call_db > -45, True: (mic_db > -40) & (call_db < -50)}
+    self_name = _self_name()
+    lit = {False: np.zeros(n, bool), True: np.zeros(n, bool)}
+    for turn in timeline:
+        mine = bool(turn.get("is_self") or same_person_name(turn.get("speaker_name"), self_name))
+        lit[mine][max(0, round(turn.get("start_sec", 0.0) / step)):max(0, round(turn.get("end_sec", 0.0) / step))] = True
+    usable = [k for k in (False, True) if min(voices[k].sum(), lit[k].sum()) * step >= 8]
+    if not usable:
+        return 0.0
+
+    def fit(shift: int) -> float:
+        total = 0.0
+        for k in usable:
+            voice, tile = voices[k][:n - shift], lit[k][shift:]
+            if voice.std() and tile.std():
+                total += float(np.corrcoef(voice, tile)[0, 1])
+        return total / len(usable)
+
+    fits = [fit(shift) for shift in range(int(MAX_TILE_DELAY / step) + 1)]
+    best = int(np.argmax(fits))
+    return round(best * step, 2) if fits[best] >= 0.35 and fits[best] - fits[0] >= 0.03 else 0.0
+
+
+def align_timeline(audio_path: Path, timeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The timeline moved earlier by tile_delay, so each mark sits on its voice."""
+    if not timeline or audio_stream_count(audio_path) != 2:
+        return timeline
+    delay = tile_delay(timeline, track_levels(audio_path, 0), track_levels(audio_path, 1))
+    print(f"[Local Pipeline] Tiles ran {delay:.1f}s behind the audio", flush=True)
+    return [{**t, "start_sec": max(0.0, t.get("start_sec", 0.0) - delay), "end_sec": t.get("end_sec", 0.0) - delay}
+            for t in timeline if t.get("end_sec", 0.0) > delay]
 
 
 def load_ax_participants(path: Path) -> list[str]:

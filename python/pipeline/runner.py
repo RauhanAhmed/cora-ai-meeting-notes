@@ -18,7 +18,7 @@ from .common import _parse_ts, _write_progress, format_ts
 from .config import resolve_whisper_model
 from .llm import UNTRUSTED, _last_llm_stats
 from .notes import _markdown_bullets
-from .speakers import write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_accessibility_timeline, load_ax_participants, attribute_speaker, resolve_other_participant_name
+from .speakers import align_timeline, write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_accessibility_timeline, load_ax_participants, attribute_speaker, resolve_other_participant_name
 from .transcriber import transcriber
 from . import romanize
 from .context import build_context
@@ -241,7 +241,7 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
     _write_progress(folder, "aligning_speakers", "Aligning speakers and audio tracks...", percent=45)
 
     # 2. Align speakers from Accessibility timeline
-    ax_timeline = load_accessibility_timeline(folder)
+    ax_timeline = align_timeline(audio_file, load_accessibility_timeline(folder))
     ax_participants = load_ax_participants(folder / "participants.json")
     other_participant_name = resolve_other_participant_name(ax_participants)
     assigned_speakers = set()

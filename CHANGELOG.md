@@ -6,6 +6,7 @@
 - Slack and other Electron or Chromium apps now expose their tiles from the first call: Cora asked for them so often that they never switched on.
 - People talking over each other are tracked separately, and a turn ends when its mark goes away; before, silence kept crediting the last speaker.
 - Speaker turns are lined up with the audio file's own start instead of the watcher's.
+- Call apps light a tile a moment after the voice. Cora measures that delay from each recording's own audio and corrects it.
 - The mic and call tracks now decide whether it was you, and the tiles decide which other person it was. When the call plays through your speakers into the mic, those turns are no longer written as yours if someone else's tile was lit.
 - Two people marked for about the same time stay "Participant" rather than a guess.
 
