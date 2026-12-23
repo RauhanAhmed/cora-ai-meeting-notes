@@ -21,7 +21,7 @@ of the same 257 seconds of real meetings, ignoring spelling. That transcript has
 column to rank models, not as an error rate.
 
 Cora cuts the audio where the speaker changes before it transcribes, so with any of these models a line
-holds one voice. Mixed Hindi-English stays the hardest case for every small model:
+nearly always holds one voice. Mixed Hindi-English stays the hardest case for every small model:
 on Apple Silicon, Whisper Turbo Hinglish (1.6 GB, MLX) is tuned for it, and Gemini below is the most accurate.
 
 An update never switches or re-downloads a speech model you already use.

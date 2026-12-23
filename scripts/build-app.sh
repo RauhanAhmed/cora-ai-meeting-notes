@@ -213,6 +213,7 @@ codesign -dr - "$APP" 2>&1 | grep designated
 
 say "Creating DMG"
 DMG="dist/Cora-AI-Meeting-Notes-$VERSION-$DMG_SUFFIX"
+rm -f "$DMG" "$DMG.sha256"  # a leftover "….dmg" would keep its lowercase name, and the updater asks for the exact one
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 cp -R "$APP" "$STAGE/"
