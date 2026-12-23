@@ -35,7 +35,9 @@ def test_your_own_tile_never_names_a_remote_turn():
 
 def test_mic_turn_is_yours_unless_the_call_leaked_into_the_mic():
     assert who([turn("Ravi Kumar", 10, 12)], "You") == ("You", None)
-    assert who([turn("Ravi Kumar", 10, 19)], "You") == ("Ravi Kumar", "tiles")
+    mine_works = turn("Asha Verma", 1, 4, is_self=True)
+    assert who([mine_works, turn("Ravi Kumar", 10, 19)], "You") == ("Ravi Kumar", "tiles")
+    assert who([turn("Ravi Kumar", 10, 19)], "You") == ("You", None)  # an own tile that never lights proves nothing
     assert who([turn("Ravi Kumar", 10, 19), turn("Asha Verma", 13, 15, is_self=True)], "You") == ("You", None)
 
 
@@ -53,7 +55,20 @@ def test_silent_tracks_take_the_lit_tile():
 
 def test_a_mark_stuck_on_is_ignored(tmp_path):
     (tmp_path / "speakers_timeline.json").write_text(json.dumps([turn("Ravi Kumar", 0, 900), turn("Meera Iyer", 5, 9)]))
-    assert [t["speaker_name"] for t in speakers.load_accessibility_timeline(tmp_path)] == ["Meera Iyer"]
+    assert [t["speaker_name"] for t in speakers.read_tiles(tmp_path, tmp_path / "import.m4a")[0]] == ["Meera Iyer"]
+
+
+def test_a_long_talk_keeps_its_name_but_a_stuck_mark_does_not():
+    call = [-20.0] * 3000 + [-90.0] * 3000
+    turns, _ = speakers.settle_timeline([turn("Ravi Kumar", 0, 300), turn("Meera Iyer", 310, 600)], [-90.0] * 6000, call)
+    assert [t["speaker_name"] for t in turns] == ["Ravi Kumar"]
+
+
+def test_the_only_other_name_is_not_given_to_people_off_screen():
+    tiles, mic, call = _call(0.0)
+    assert speakers.settle_timeline(tiles, mic, call)[1] is True
+    half = [t for i, t in enumerate(t for t in tiles if not t["is_self"]) if i % 2] + [t for t in tiles if t["is_self"]]
+    assert speakers.settle_timeline(half, mic, call)[1] is False
 
 
 def _call(delay, seconds=120):
@@ -71,7 +86,7 @@ def _call(delay, seconds=120):
     return tiles, mic, call
 
 
-@pytest.mark.parametrize("delay", [0.0, 0.6, 1.3, 2.0])
+@pytest.mark.parametrize("delay", [-0.8, 0.0, 0.6, 1.3, 2.0])
 def test_tile_delay_is_measured_from_the_recording(delay):
     assert speakers.tile_delay(*_call(delay)) == pytest.approx(delay, abs=0.15)
 
@@ -86,8 +101,10 @@ def test_no_delay_is_guessed_without_evidence():
 
 def test_aligned_turns_move_onto_the_voice(monkeypatch, tmp_path):
     tiles, mic, call = _call(1.3)
+    (tmp_path / "speakers_timeline_part2.json").write_text(json.dumps(tiles))
     monkeypatch.setattr(speakers, "audio_stream_count", lambda p: 2)
     monkeypatch.setattr(speakers, "track_levels", lambda p, i: call if i else mic)
-    assert speakers.align_timeline(tmp_path, tiles)[0]["start_sec"] == pytest.approx(1.0, abs=0.15)
+    assert speakers.read_tiles(tmp_path, tmp_path, 2)[0][0]["start_sec"] == pytest.approx(1.0, abs=0.15)
+    assert speakers.read_tiles(tmp_path, tmp_path) == ([], True)              # part 1 has no timeline here
     monkeypatch.setattr(speakers, "audio_stream_count", lambda p: 1)          # an import has no call track
-    assert speakers.align_timeline(tmp_path, tiles) == tiles
+    assert speakers.read_tiles(tmp_path, tmp_path, 2)[0] == tiles

@@ -42,72 +42,117 @@ def _load_continuation_segments(folder: Path) -> tuple[list[dict[str, Any]], flo
 STUCK_MARK_SECONDS = 180.0
 
 
-def load_accessibility_timeline(folder: Path) -> list[dict[str, Any]]:
+def timeline_name(part: int = 1) -> str:
+    """The tile timeline of audio.mov, or of audio_part<N>.mov ("Add to this meeting")."""
+    return "speakers_timeline.json" if part == 1 else f"speakers_timeline_part{part}.json"
+
+
+def load_accessibility_timeline(folder: Path, part: int = 1) -> list[dict[str, Any]]:
     """Load real speaker turns captured via AXUIElement watcher during meeting."""
-    path = folder / "speakers_timeline.json"
-    if not path.exists():
-        return []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        turns = [t for t in data if isinstance(t, dict)] if isinstance(data, list) else []
-        # A mark that never blinks for minutes is a broken marker, not speech.
-        return [t for t in turns if t.get("end_sec", 0.0) - t.get("start_sec", 0.0) <= STUCK_MARK_SECONDS]
-    except Exception:
+        data = json.loads((folder / timeline_name(part)).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return []
+    return [t for t in data if isinstance(t, dict)] if isinstance(data, list) else []
 
 
+TILE_SHIFTS = (-1.0, 2.5)  # how far the tiles may run ahead of / behind the audio
+_STEP = 0.1
 
 
+class _Voices:
+    """When the call track and the mic alone are loud, against when tiles are
+    lit, on one 0.1 s grid. Key True is the user, False everyone else."""
+
+    def __init__(self, mic: list[float], call: list[float]) -> None:
+        import numpy as np
+        self.n = min(len(mic), len(call))
+        mic_db, call_db = np.array(mic[:self.n]), np.array(call[:self.n])
+        self.loud = {False: call_db > -45, True: (mic_db > -40) & (call_db < -50)}
+
+    def lit(self, turns: list[dict[str, Any]], pad: float = 0.0):
+        import numpy as np
+        out = {False: np.zeros(self.n, bool), True: np.zeros(self.n, bool)}
+        for turn in turns:
+            start, end = turn.get("start_sec", 0.0) - pad, turn.get("end_sec", 0.0) + pad
+            out[_is_me(turn)][max(0, round(start / _STEP)):max(0, round(end / _STEP))] = True
+        return out
 
 
+def _is_me(turn: dict[str, Any]) -> bool:
+    return bool(turn.get("is_self") or same_person_name(turn.get("speaker_name"), _self_name()))
 
 
-MAX_TILE_DELAY = 2.5
-
-
-def tile_delay(timeline: list[dict[str, Any]], mic: list[float], call: list[float], step: float = 0.1) -> float:
-    """Seconds the tiles light up after the voice they mark, measured from this
-    Recording: the shift at which "someone else is lit" best matches the call
-    track being loud, and "you are lit" the mic alone being loud. Call apps
-    differ (Slack ran about 1.3 s late), so it is measured, not assumed.
-    0.0 when there is too little speech, or no shift clearly fits better."""
+def tile_delay(timeline: list[dict[str, Any]], mic: list[float], call: list[float]) -> float:
+    """Seconds the tiles light up after the voice they mark (negative: before),
+    measured from this Recording: the shift at which "someone else is lit" best
+    matches the call track being loud, and "you are lit" the mic alone being
+    loud. Call apps differ (Slack ran about 1.3 s late), so it is measured, not
+    assumed. 0.0 with too little speech, or when no shift clearly fits better."""
     import numpy as np
 
-    n = min(len(mic), len(call))
-    if not timeline or n * step < 20:
+    voices = _Voices(mic, call)
+    n = voices.n
+    if not timeline or n * _STEP < 20:
         return 0.0
-    mic_db, call_db = np.array(mic[:n]), np.array(call[:n])
-    voices = {False: call_db > -45, True: (mic_db > -40) & (call_db < -50)}
-    self_name = _self_name()
-    lit = {False: np.zeros(n, bool), True: np.zeros(n, bool)}
-    for turn in timeline:
-        mine = bool(turn.get("is_self") or same_person_name(turn.get("speaker_name"), self_name))
-        lit[mine][max(0, round(turn.get("start_sec", 0.0) / step)):max(0, round(turn.get("end_sec", 0.0) / step))] = True
-    usable = [k for k in (False, True) if min(voices[k].sum(), lit[k].sum()) * step >= 8]
+    lit = voices.lit(timeline)
+    usable = [k for k in (False, True) if min(voices.loud[k].sum(), lit[k].sum()) * _STEP >= 8]
     if not usable:
         return 0.0
 
     def fit(shift: int) -> float:
         total = 0.0
         for k in usable:
-            voice, tile = voices[k][:n - shift], lit[k][shift:]
+            voice, tile = voices.loud[k][max(0, -shift):n - max(0, shift)], lit[k][max(0, shift):n - max(0, -shift)]
             if voice.std() and tile.std():
                 total += float(np.corrcoef(voice, tile)[0, 1])
         return total / len(usable)
 
-    fits = [fit(shift) for shift in range(int(MAX_TILE_DELAY / step) + 1)]
-    best = int(np.argmax(fits))
-    return round(best * step, 2) if fits[best] >= 0.35 and fits[best] - fits[0] >= 0.03 else 0.0
+    shifts = range(round(TILE_SHIFTS[0] / _STEP), round(TILE_SHIFTS[1] / _STEP) + 1)
+    fits = {shift: fit(shift) for shift in shifts}
+    best = max(fits, key=lambda shift: fits[shift])
+    return round(best * _STEP, 2) if fits[best] >= 0.35 and fits[best] - fits[0] >= 0.03 else 0.0
 
 
-def align_timeline(audio_path: Path, timeline: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The timeline moved earlier by tile_delay, so each mark sits on its voice."""
-    if not timeline or audio_stream_count(audio_path) != 2:
-        return timeline
-    delay = tile_delay(timeline, track_levels(audio_path, 0), track_levels(audio_path, 1))
-    print(f"[Local Pipeline] Tiles ran {delay:.1f}s behind the audio", flush=True)
-    return [{**t, "start_sec": max(0.0, t.get("start_sec", 0.0) - delay), "end_sec": t.get("end_sec", 0.0) - delay}
-            for t in timeline if t.get("end_sec", 0.0) > delay]
+def settle_timeline(timeline: list[dict[str, Any]], mic: list[float], call: list[float]) -> tuple[list[dict[str, Any]], bool]:
+    """(turns moved onto their voices, whether the tiles showed everyone).
+
+    A mark lit for minutes is a monologue if that side was talking, else a
+    broken marker, and dropped. "Showed everyone" is False when much of what the
+    call track said had nobody's tile lit: someone is off screen, so the one
+    other name we did see must not be given to every remote voice."""
+    voices = _Voices(mic, call)
+
+    def spoken(turn: dict[str, Any]) -> bool:
+        start, end = turn.get("start_sec", 0.0), turn.get("end_sec", 0.0)
+        if end - start <= STUCK_MARK_SECONDS:
+            return True
+        heard = voices.loud[_is_me(turn)][max(0, round(start / _STEP)):round(end / _STEP)]
+        return bool(len(heard) and heard.mean() >= 0.4)
+
+    turns = [t for t in timeline if spoken(t)]
+    delay = tile_delay(turns, mic, call)
+    turns = [{**t, "start_sec": max(0.0, t.get("start_sec", 0.0) - delay), "end_sec": t.get("end_sec", 0.0) - delay}
+             for t in turns if t.get("end_sec", 0.0) > delay]
+    remote = voices.loud[False]
+    everyone = True
+    if turns and remote.sum() * _STEP >= 10:
+        unseen = float((remote & ~voices.lit(turns, pad=0.5)[False]).sum() / remote.sum())
+        everyone = unseen <= 0.35
+        print(f"[Local Pipeline] Tiles ran {delay:.1f}s behind the audio; {unseen:.0%} of the call's speech had no tile lit", flush=True)
+    return turns, everyone
+
+
+def read_tiles(folder: Path, audio_path: Path, part: int = 1) -> tuple[list[dict[str, Any]], bool]:
+    """settle_timeline for one audio part. An import has a single track to
+    compare with nothing, so its long marks are dropped unchecked."""
+    timeline = load_accessibility_timeline(folder, part)
+    if not timeline:
+        return [], True
+    levels = [track_levels(audio_path, i) for i in (0, 1)] if audio_stream_count(audio_path) == 2 else []
+    if not all(levels) or not levels:
+        return [t for t in timeline if t.get("end_sec", 0.0) - t.get("start_sec", 0.0) <= STUCK_MARK_SECONDS], True
+    return settle_timeline(timeline, *levels)
 
 
 def load_ax_participants(path: Path) -> list[str]:
@@ -170,18 +215,20 @@ def attribute_speaker(start_sec: float, end_sec: float, timeline: list[dict[str,
     - Tracks say someone else: the other person whose tile was lit most. Two
       people lit about equally long is not an answer, so it stays "Participant"
       (or the only other person's name).
-    - Tracks say you: you, unless someone else's tile was lit for most of the
-      segment and yours never was. That is the call playing through the
-      speakers into the mic.
+    - Tracks say you: you, unless someone else's tile was lit for nearly all
+      of the segment and yours, which does light in this Recording, stayed
+      dark. That is the call playing through the speakers into the mic.
     - Tracks silent: whoever's tile was lit."""
-    self_name = _self_name()
     lit: dict[str, float] = {}
+    own_tile_works = False
     for turn in timeline:
         name = turn.get("speaker_name")
+        mine = _is_me(turn)
+        own_tile_works = own_tile_works or mine
         overlap = min(end_sec, turn.get("end_sec", 0.0)) - max(start_sec, turn.get("start_sec", 0.0))
         if not name or overlap <= 0:
             continue
-        key = "You" if turn.get("is_self") or same_person_name(name, self_name) else name
+        key = "You" if mine else name
         lit[key] = lit.get(key, 0.0) + overlap
     duration = max(end_sec - start_sec, 0.01)
     enough = min(0.8, duration * 0.25)
@@ -192,7 +239,8 @@ def attribute_speaker(start_sec: float, end_sec: float, timeline: list[dict[str,
     clear = other is not None and longest >= enough and runner_up < 0.7 * longest
 
     if track_guess == "You":
-        return (other, "tiles") if clear and you == 0 and longest >= 0.6 * duration else ("You", None)
+        leaked = clear and own_tile_works and you == 0 and longest >= 0.8 * duration
+        return (other, "tiles") if leaked else ("You", None)
     if track_guess is None and you >= enough and you > longest:
         return "You", "tiles"
     if clear:

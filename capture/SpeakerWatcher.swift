@@ -100,8 +100,7 @@ func formatTimestamp(_ seconds: Double) -> String {
     return String(format: "%02d:%02d", m, sec)
 }
 
-func updateSpeakers(_ speaking: [String: Bool], from app: String) {
-    let now = elapsedSeconds()
+func updateSpeakers(_ speaking: [String: Bool], from app: String, at now: Double) {
     for name in tracker.update(speaking, app: app, at: now) {
         print("[\(formatTimestamp(now))] SPEAKER_ACTIVE: \(name) (\(app))")
     }
@@ -111,6 +110,7 @@ func updateSpeakers(_ speaking: [String: Bool], from app: String) {
 func saveTimeline() {
     tracker.finish(at: elapsedSeconds())
     let offset = (audioAnchor?.timeIntervalSince(launchTime) ?? 0) + indicatorLag
+    if audioAnchor == nil { print("No audio start received; turns stay on this process's clock") }
     guard let outURL = outputFile else { return }
 
     struct FormattedTurn: Codable {
@@ -141,16 +141,18 @@ func saveTimeline() {
     }
 }
 
-// Signal handler for graceful stop
-signal(SIGINT) { _ in
-    saveParticipantsIfChanged()
-    saveTimeline()
-    exit(0)
-}
-signal(SIGTERM) { _ in
-    saveParticipantsIfChanged()
-    saveTimeline()
-    exit(0)
+// Graceful stop, on the main queue: a raw signal handler could interrupt a scan
+// halfway through changing the turns it is about to save.
+let stopSignals = [SIGINT, SIGTERM].map { number -> DispatchSourceSignal in
+    signal(number, SIG_IGN)
+    let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+    source.setEventHandler {
+        saveParticipantsIfChanged()
+        saveTimeline()
+        exit(0)
+    }
+    source.resume()
+    return source
 }
 
 func findSpeakingInText(_ text: String) -> String? {
@@ -193,6 +195,9 @@ func isValidPersonName(_ text: String) -> Bool {
     
     let lower = trimmed.lowercased()
     if ["participant", "unknown", "someone", "nobody", "you", "everyone"].contains(lower) { return false }
+    // A tile's own status text, read where the name was expected.
+    if ["presenting", "is presenting", "pinned", "spotlighted", "muted", "unmuted", "host", "co-host", "guest", "hand raised",
+        "raised hand", "on hold", "in lobby", "connecting", "reconnecting", "reactions", "profile"].contains(lower) { return false }
     let uiWords = Set(["video", "audio", "settings", "microphone", "camera", "mute", "unmute", "share", "recording"])
     let words = Set(lower.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty })
     if !words.isDisjoint(with: uiWords) { return false }
@@ -313,8 +318,10 @@ func tilePerson(_ raw: String) -> (name: String, isSelf: Bool)? {
         text.removeSubrange(open)
     }
     text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    if text.hasPrefix("View "), text.hasSuffix(" profile") {
-        text = String(text.dropFirst(5).dropLast(8))
+    // Slack: "Asha Verma's profile" or "View Asha Verma's profile".
+    if text.hasSuffix(" profile") {
+        text = String(text.dropLast(8))
+        if text.hasPrefix("View ") { text = String(text.dropFirst(5)) }
         for possessive in ["'s", "’s"] where text.hasSuffix(possessive) { text = String(text.dropLast(2)) }
     }
     if text.lowercased() == "you" { return ("You", true) }
@@ -359,7 +366,7 @@ private func readTiles(_ node: TileNode, labels: LabelTrust, into out: inout Til
     }
     // Teams, desktop (a web view) or browser: "Asha Verma, Unverified, muted, Context menu is available".
     if node.role == "AXMenuItem", node.label.contains(","),
-       node.label.range(of: #"\b(un)?muted\b|\bvideo is\b|context menu"#, options: [.regularExpression, .caseInsensitive]) != nil {
+       node.label.range(of: #"\b(un)?muted\b|\bvideo is\b"#, options: [.regularExpression, .caseInsensitive]) != nil {
         let first = String(node.label.split(separator: ",")[0]).replacingOccurrences(of: " Unverified", with: "")
         if let person = tilePerson(first) {
             let isSelf = person.isSelf || node.label.range(of: "myself video", options: .caseInsensitive) != nil
@@ -461,11 +468,23 @@ func debugPrint(_ role: String, _ attr: String, _ value: String, depth: Int) {
 
 /// The rare DEBUG dump of a meeting window (role, labels, classes), so a
 /// changed app layout can be diagnosed from the per-recording log. Labels only
-/// for Zoom's meeting window: other windows also hold chats and documents.
+/// for Zoom's meeting window (it has no classes), and only their shape: names
+/// and in-meeting chat never reach the log.
 func dumpTree(_ node: TileNode, labels: Bool, depth: Int = 0) {
-    if labels { debugPrint(node.role, "label", node.label, depth: depth) }
+    if labels { debugPrint(node.role, "label", labelShape(node.label), depth: depth) }
     debugPrint(node.role, "classes", node.classes.joined(separator: " "), depth: depth)
     for child in node.children { dumpTree(child, labels: labels, depth: depth + 1) }
+}
+
+/// "Asha Verma, Computer audio muted" -> "_ _, computer audio muted"
+func labelShape(_ label: String) -> String {
+    let known: Set<String> = ["active", "speaker", "speaking", "is", "audio", "computer", "muted", "unmuted", "video", "on", "off",
+                              "host", "me", "you", "guest", "co", "phone", "meeting", "participants", "view", "profile", "s"]
+    var shape = "", word = ""
+    func flush() { if !word.isEmpty { shape += known.contains(word.lowercased()) ? word.lowercased() : "_"; word = "" } }
+    for ch in label { if ch.isLetter || ch.isNumber { word.append(ch) } else { flush(); shape.append(ch) } }
+    flush()
+    return shape
 }
 
 var emittedMeetingTitles = Set<String>()
@@ -739,7 +758,9 @@ func scanBrowserGoogleMeet(browserName: String, into reading: inout TileReading)
                                          .replacingOccurrences(of: "\n", with: " ")
     // Safari's dictionary words this differently from the Chromium browsers'.
     let runJS = browserName.localizedCaseInsensitiveContains("Safari") ? "do JavaScript js in t" : "execute t javascript js"
+    // A hung browser must cost this scan its answer, not two minutes of the call.
     let scriptText = """
+    with timeout of 2 seconds
     tell application "\(browserName)"
         set js to "\(escapedJS)"
         set snapshots to ""
@@ -761,6 +782,7 @@ func scanBrowserGoogleMeet(browserName: String, into reading: inout TileReading)
         end repeat
         return snapshots
     end tell
+    end timeout
     """
     guard let appleScript = NSAppleScript(source: scriptText) else { return }
     var error: NSDictionary?
@@ -883,7 +905,9 @@ func scanMeetingApps() {
 
     var reading = TileReading()
     var source = ""
+    var sampledAt = now   // when the call app was read, not when a slow scan ended
     for app in running {
+        let readingFrom = elapsedSeconds()
         let appName = app.localizedName ?? "App"
         let isBrowser = browserApps.contains { appName.caseInsensitiveCompare($0) == .orderedSame }
         var found = TileReading()
@@ -927,6 +951,7 @@ func scanMeetingApps() {
         // One call at a time: the first app that shows people is the call.
         if !found.people.isEmpty || found.selfSpeaking {
             reading = found
+            sampledAt = readingFrom
             source = isBrowser ? "Browser meeting" : appName
             break
         }
@@ -943,7 +968,7 @@ func scanMeetingApps() {
         if reading.speaking.contains(name) { speaking[shown] = isSelf }
     }
     if reading.selfSpeaking { speaking[ownName] = true }
-    updateSpeakers(speaking, from: source)
+    updateSpeakers(speaking, from: source, at: sampledAt)
 }
 
 // One-shot liveness probe (`speaker-watch --probe`): the same Accessibility
@@ -1024,6 +1049,8 @@ if CommandLine.arguments.contains("--self-test") {
     precondition(labelTrust(app: "zoom.us", title: "Zoom Meeting") == .all)
     precondition(mayHoldCall(app: "Microsoft Teams", title: "Weekly sync | Microsoft Teams"))
     precondition(!mayHoldCall(app: "Safari", title: "News"))
+    precondition(labelShape("Asha Verma, Computer audio muted") == "_ _, computer audio muted")
+    precondition(tilePerson("Asha Verma's profile")?.name == "Asha Verma" && tilePerson("Presenting") == nil)
     var waker = TreeWaker()
     let asks = stride(from: 0.0, to: 12, by: 0.5).filter { t in
         let ask = waker.shouldAsk(7, at: t)

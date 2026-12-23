@@ -45,8 +45,11 @@ def clean_and_validate_participant(raw_name: str) -> Optional[str]:
     s = re.sub(r"\s*\((?:Your )?Presentation\)$", "", s, flags=re.I).strip()
     s = re.sub(r"\s*\((?:is )?speaking\)$", "", s, flags=re.I).strip()
     s = re.sub(r"^More options for\s+", "", s, flags=re.I).strip()
-    s = re.sub(r"^View\s+(.+?)'s\s+profile$", r"\1", s, flags=re.I).strip()
-    if s.casefold() in {"participant", "unknown", "someone", "you", "everyone"}:
+    s = re.sub(r"\s*\((?:is )?presenting\)$", "", s, flags=re.I).strip()
+    s = re.sub(r"^(?:View\s+)?(.+?)(?:['’]s)?\s+profile$", r"\1", s, flags=re.I).strip()
+    if s.casefold() in {"participant", "unknown", "someone", "nobody", "you", "everyone", "presenting", "is presenting", "pinned",
+                        "spotlighted", "muted", "unmuted", "host", "co-host", "guest", "hand raised", "raised hand", "on hold",
+                        "in lobby", "connecting", "reconnecting", "reactions", "profile"}:
         return None
     if len(s) < 3 or len(s) > 35:
         return None

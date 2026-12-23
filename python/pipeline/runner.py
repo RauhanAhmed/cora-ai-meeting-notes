@@ -18,7 +18,7 @@ from .common import _parse_ts, _write_progress, format_ts
 from .config import resolve_whisper_model
 from .llm import UNTRUSTED, _last_llm_stats
 from .notes import _markdown_bullets
-from .speakers import align_timeline, write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_accessibility_timeline, load_ax_participants, attribute_speaker, resolve_other_participant_name
+from .speakers import read_tiles, timeline_name, write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_ax_participants, attribute_speaker, resolve_other_participant_name
 from .transcriber import transcriber
 from . import romanize
 from .context import build_context
@@ -204,6 +204,7 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
     current_time_offset = 0.0
     t0 = time.time()
     asr = transcriber(profile)
+    part_offsets = []
 
     for idx, pfile in enumerate(part_files):
         p_label = f" (Part {idx + 1}/{len(part_files)})" if len(part_files) > 1 else ""
@@ -215,9 +216,11 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
 
         p_segs, p_dur, p_speech = asr.transcribe(pfile, prompt=prompt, keep_audio_in=(folder if idx == 0 else None),
                                                  prompt_for=prompt_for, context=context, offset=current_time_offset)
+        part_offsets.append(current_time_offset)
         for s in p_segs:
             raw_segments.append({
                 **s,
+                "part": idx,
                 "start": float(s.get("start", 0.0)) + current_time_offset,
                 "end": float(s.get("end", 0.0)) + current_time_offset,
             })
@@ -241,7 +244,8 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
     _write_progress(folder, "aligning_speakers", "Aligning speakers and audio tracks...", percent=45)
 
     # 2. Align speakers from Accessibility timeline
-    ax_timeline = align_timeline(audio_file, load_accessibility_timeline(folder))
+    # Each audio part has its own tracks and tile timeline, on its own clock.
+    part_tiles = [read_tiles(folder, pfile, idx + 1) for idx, pfile in enumerate(part_files)]
     ax_participants = load_ax_participants(folder / "participants.json")
     other_participant_name = resolve_other_participant_name(ax_participants)
     assigned_speakers = set()
@@ -262,8 +266,12 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         # Two witnesses: the tracks (you / someone else) and the call app's
         # tiles (who). With neither, a single speaker rather than a guess: a
         # round-robin fallback used to split one voice into several people.
-        track_guess = guess_speaker_from_tracks(audio_file, start_sec, end_sec)
-        spk_name, spk_source = attribute_speaker(start_sec, end_sec, ax_timeline, track_guess, other_participant_name)
+        part = seg.get("part", 0)
+        part_start, part_end = start_sec - part_offsets[part], end_sec - part_offsets[part]
+        tiles, everyone_seen = part_tiles[part]
+        track_guess = guess_speaker_from_tracks(part_files[part], part_start, part_end)
+        spk_name, spk_source = attribute_speaker(part_start, part_end, tiles, track_guess,
+                                                 other_participant_name if everyone_seen else None)
         spk_name = spk_name or db.get_setting("pending_self_name") or "You"
         if spk_source:
             marks["speaker_source"] = spk_source
@@ -456,6 +464,12 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         merged_audio = parent_folder / f"audio_part{part_idx}.mov"
         shutil.copy2(audio_file, merged_audio)
         source_audio = [merged_audio]
+        # Reprocessing the parent needs this part's tiles and people too.
+        if (folder / timeline_name()).is_file():
+            shutil.copy2(folder / timeline_name(), parent_folder / timeline_name(part_idx))
+        people = list(dict.fromkeys(load_ax_participants(parent_folder / "participants.json") + ax_participants))
+        if people:
+            (parent_folder / "participants.json").write_text(json.dumps(people, ensure_ascii=False))
 
         child_screenshots = folder / "screenshots"
         parent_screenshots = parent_folder / "screenshots"

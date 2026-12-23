@@ -49,6 +49,16 @@ def test_slack_channel_authors_and_messages_are_not_on_the_call(tmp_path):
     assert got["people"] == ["Ravi Kumar"] and got["speaking"] == []
 
 
+def test_slack_names_without_the_view_prefix(tmp_path):
+    tile = node("AXCell", "", "", ["p-huddle_peer_tile"], "", node("AXButton", "Asha Verma’s profile"))
+    assert read(tmp_path, tile, labels="none")["people"] == ["Asha Verma"]
+
+
+def test_meet_status_text_is_not_a_person(tmp_path):
+    tile = node("AXGroup", "", "", ["oZRSLe"], "", node("AXStaticText", "", "Presenting"), node("AXStaticText", "", "Ravi Kumar"))
+    assert read(tmp_path, tile)["people"] == ["Ravi Kumar"]
+
+
 def test_google_meet(tmp_path):
     def tile(name, mark=()):
         return node("AXGroup", "", "", ["oZRSLe"], "", node("AXGroup", "", "", mark), node("AXStaticText", "", name))
