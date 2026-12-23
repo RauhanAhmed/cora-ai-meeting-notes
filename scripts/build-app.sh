@@ -144,6 +144,16 @@ else
   fi
   find "$RUNTIME" -name "__pycache__" -type d -prune -exec rm -rf {} +
   rm -rf "$RUNTIME"/lib/python3.11/{test,idlelib,tkinter,turtledemo} "$RUNTIME"/lib/python3.11/site-packages/*/tests
+  # Python must never write its caches into the signed app: that breaks the
+  # signature macOS ties the permissions to. sitecustomize sends them elsewhere
+  # (the few modules loaded before it are compiled just before signing).
+  cat > "$RUNTIME/lib/python3.11/site-packages/sitecustomize.py" <<'PY'
+import os
+import sys
+
+if not sys.flags.ignore_environment and not os.environ.get("PYTHONPYCACHEPREFIX"):
+    sys.pycache_prefix = os.path.expanduser("~/Library/Caches/ai.cora.desktop/python")
+PY
   mv "$REQ.next" "$REQ"  # last, so a failed install is never reused
 fi
 "$RUNTIME/bin/python3" -c "import $LOCAL_ML, numpy, requests, mcp, google.genai, cryptography.hazmat.bindings._rust; print('runtime imports OK')"
@@ -183,12 +193,17 @@ elif [[ $TEAM -eq 1 ]]; then
 fi
 
 say "Signing"
+APP_PY="$PWD/$APP/Contents/Resources/python-runtime"
+"$APP_PY/bin/python3" -m compileall -q --invalidation-mode unchecked-hash "$APP_PY/lib/python3.11/encodings" \
+  "$APP_PY/lib/python3.11/site-packages/sitecustomize.py" "$APP_PY/lib/python3.11/site-packages/_distutils_hack"
 # Sign nested Mach-O files first (bundled Python, ffmpeg and helpers), then the app.
 find "$APP/Contents/Resources" -type f \( -name "*.so" -o -name "*.dylib" -o -perm -u+x \) -print0 \
   | while IFS= read -r -d '' f; do
       if file -b "$f" | grep -q "Mach-O"; then codesign --force "${SIGN_ARGS[@]}" "$f" 2>/dev/null || true; fi
     done
 codesign --force --deep "${SIGN_ARGS[@]}" "$APP"
+# Use the bundled Python as the app does, then check that it left the signature alone.
+env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX "$APP_PY/bin/python3" -c "import json, numpy, mcp, sqlite3"
 codesign --verify --deep --strict "$APP"
 codesign -dr - "$APP" 2>&1 | grep designated
 

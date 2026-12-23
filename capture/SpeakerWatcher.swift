@@ -1013,6 +1013,18 @@ func runProbe() -> Never {
     exit(0)
 }
 
+// `--permissions`: what macOS allows Cora right now, as one JSON line. Cora itself
+// keeps the Screen Recording answer it got at launch; a new process gets today's.
+// `--ask-screen` / `--ask-accessibility` first show the system prompt.
+if CommandLine.arguments.contains("--permissions") {
+    if CommandLine.arguments.contains("--ask-screen") { _ = CGRequestScreenCaptureAccess() }
+    if CommandLine.arguments.contains("--ask-accessibility") {
+        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
+    }
+    print("{\"screen\":\(CGPreflightScreenCaptureAccess()),\"accessibility\":\(AXIsProcessTrusted())}")
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--self-test") {
     precondition(extractParticipantName("More options for Jane R.T.") == "Jane R.T.")
     precondition(extractParticipantName("Video settings") == nil)

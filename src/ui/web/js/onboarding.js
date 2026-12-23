@@ -17,7 +17,7 @@ async function showOnboardingStep(index){
   // every step after them.
   $$('.onboarding-step').forEach(el => el.hidden = el.dataset.step !== step);
   $('#onboardingSteps').innerHTML = ONBOARDING_STEPS.map((_, i) => `<span class="${i <= index ? 'done' : ''}"></span>`).join('');
-  if(step === 'permissions') refreshPermissionStatus();
+  if(step === 'permissions') askForPermissions();
   if(step === 'meeting-types') loadOnboardingMeetingTypes();
   if(step === 'models') loadOnboardingModels();
 }
@@ -144,9 +144,19 @@ async function refreshPermissionStatus(){
   // Microphone picker appears once mic access is granted; optional (unset = System default).
   const micField = $('#onboardingMicrophoneField');
   if(micField){
+    const wasHidden = micField.hidden;
     micField.hidden = status.microphone !== 'granted';
-    if(!micField.hidden) await loadMicrophonePicker('#onboardingMicrophone');
+    if(wasHidden && !micField.hidden) await loadMicrophonePicker('#onboardingMicrophone');
   }
+}
+// macOS asks for each missing permission in turn; the pills follow along.
+async function askForPermissions(){
+  refreshPermissionStatus();
+  const timer = setInterval(() => {
+    if(ONBOARDING_STEPS[onboardingStepIndex] !== 'permissions') return clearInterval(timer);
+    refreshPermissionStatus();
+  }, 2000);
+  try{ await window.electronAPI?.requestPermissions?.(); }catch{ /* the buttons below still work */ }
 }
 wireMicrophonePicker('#onboardingMicrophone', '#onboardingMicrophoneRefresh');
 

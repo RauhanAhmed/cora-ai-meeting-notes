@@ -10,6 +10,7 @@ const {
   DASHBOARD_PORT, DASHBOARD_URL, API_TOKEN, PYTHON_ENV, postJson, fetchJson, fetchSetting, verifyOwnServer,
 } = require('./main/api-client');
 const { handleTrusted, installNavigationGuards } = require('./main/security');
+const { createPermissionRequests } = require('./main/permissions');
 const { createDetector } = require('./meeting-detector');
 const { createCallDetection } = require('./main/call-detection');
 const { createDetectHint } = require('./main/detect-hint');
@@ -630,16 +631,47 @@ handleTrusted('update-now', () => updater.update());
 
 handleTrusted('update-later', () => updater.snooze());
 
-function permissionStatus() {
-  return {
-    microphone: systemPreferences.getMediaAccessStatus('microphone'),
-    screen: systemPreferences.getMediaAccessStatus('screen'),
-    // Electron has no getMediaAccessStatus-style enum for Accessibility; the
-    // trusted-client check is the closest equivalent (true/false, not a status enum).
-    accessibility: systemPreferences.isTrustedAccessibilityClient(false) ? 'granted' : 'not-determined',
-  };
+// Screen and Accessibility come from a helper: this process keeps the Screen
+// Recording answer it got at launch, so a grant would only show after a restart.
+function permissionStatus(...ask) {
+  return new Promise((resolve) => {
+    execFile(SPEAKER_WATCH_BIN, ['--permissions', ...ask], { timeout: 10000 }, (err, stdout) => {
+      let now = null;
+      try { now = JSON.parse(stdout); } catch { /* helper missing: ask this process */ }
+      const screen = now ? now.screen : systemPreferences.getMediaAccessStatus('screen') === 'granted';
+      const accessibility = now ? now.accessibility : systemPreferences.isTrustedAccessibilityClient(false);
+      resolve({
+        microphone: systemPreferences.getMediaAccessStatus('microphone'),
+        screen: screen ? 'granted' : 'not-determined',
+        accessibility: accessibility ? 'granted' : 'not-determined',
+      });
+    });
+  });
+}
+const permissionRequests = createPermissionRequests({
+  status: () => permissionStatus(),
+  ask: {
+    microphone: () => systemPreferences.askForMediaAccess('microphone'),
+    screen: () => permissionStatus('--ask-screen'),
+    accessibility: () => permissionStatus('--ask-accessibility'),
+  },
+  store: updaterStore, // the small JSON file in userData
+  version: app.getVersion(),
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  log: (msg) => console.warn(`[Cora permissions] ${msg}`),
+});
+// After setup: whatever is still missing (a new permission, a reset by macOS).
+// Setup itself asks from its permissions step.
+async function askForMissingPermissions() {
+  try {
+    if (JSON.parse(await fetchJson('/api/onboarding/status')).complete) await permissionRequests.run();
+  } catch (err) {
+    console.warn('[Cora permissions] not asked:', err && err.message);
+  }
 }
 handleTrusted('get-permission-status', () => permissionStatus());
+
+handleTrusted('request-permissions', () => permissionRequests.run());
 
 handleTrusted('request-microphone-access', () => systemPreferences.askForMediaAccess('microphone'));
 
@@ -947,6 +979,7 @@ app.whenReady().then(async () => {
   recordAppStarted().catch((err) => console.warn('[Cora usage] app_started not recorded:', err && err.message));
 
   createWindow({ show: !startHidden });
+  if (!startHidden) askForMissingPermissions();
   createFloaterWindow();
   menuBar.ensureLoginItemDefault();
 
@@ -980,7 +1013,7 @@ app.whenReady().then(async () => {
   stopMeetingWatcher = callDetection.start();
 
   // Dock click, Spotlight or Finder launch while Cora is in the menu bar.
-  app.on('activate', () => openMainWindow());
+  app.on('activate', () => { openMainWindow(); askForMissingPermissions(); });
 });
 
 // Quitting stops the live Recording and waits for every stopped Recording
