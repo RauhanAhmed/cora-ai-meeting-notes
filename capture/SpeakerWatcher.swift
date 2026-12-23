@@ -51,6 +51,28 @@ struct SpeakerTracker {
 }
 
 var tracker = SpeakerTracker()
+
+/// When to ask an app to expose its accessibility tree. Electron and Chromium
+/// switch it on only once 2 s pass without another request, so asking on every
+/// scan kept Slack's tree empty for a whole call. Ask once per process, and
+/// again after `retryAfter` only while its windows still look empty.
+struct TreeWaker {
+    static let retryAfter = 10.0
+    static let emptyTreeNodes = 30
+    private var askedAt: [pid_t: Double] = [:]
+    private var awake: Set<pid_t> = []
+
+    mutating func shouldAsk(_ pid: pid_t, at now: Double) -> Bool {
+        if let asked = askedAt[pid], awake.contains(pid) || now - asked < Self.retryAfter { return false }
+        askedAt[pid] = now
+        return true
+    }
+
+    mutating func saw(_ pid: pid_t, largestTree nodes: Int) {
+        if nodes > Self.emptyTreeNodes { awake.insert(pid) } else { awake.remove(pid) }
+    }
+}
+var treeWaker = TreeWaker()
 var outputFile: URL? = nil
 let launchTime = Date()
 // When the audio file's 0:00 happened. The capture helper opens the mic after
@@ -869,8 +891,11 @@ func scanMeetingApps() {
 
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(axApp, 0.5)
-        AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, true as CFTypeRef)
-        AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, true as CFTypeRef)
+        if treeWaker.shouldAsk(app.processIdentifier, at: now) {
+            AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, true as CFTypeRef)
+            AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, true as CFTypeRef)
+        }
+        var largestTree = 0
 
         var windowsVal: AnyObject?
         let windowsResult = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsVal)
@@ -887,6 +912,7 @@ func scanMeetingApps() {
             }
             var copier = TreeCopier(deadline: Date().addingTimeInterval(1.5))
             let tree = copier.copy(win)
+            largestTree = max(largestTree, 8000 - copier.nodesLeft)
             let tiles = readTiles(tree, labels: labelTrust(app: appName, title: title))
             if dumpingThisPass {
                 print("[AX-DUMP] \(appName): \(8000 - copier.nodesLeft) nodes\(copier.truncated ? " (cut short)" : ""), \(tiles.people.count) people, \(tiles.speaking.count) speaking")
@@ -897,6 +923,7 @@ func scanMeetingApps() {
             for (name, isSelf) in tiles.people { found.add(name, isSelf: isSelf, speaking: tiles.speaking.contains(name)) }
             found.selfSpeaking = found.selfSpeaking || tiles.selfSpeaking
         }
+        treeWaker.saw(app.processIdentifier, largestTree: largestTree)
         // One call at a time: the first app that shows people is the call.
         if !found.people.isEmpty || found.selfSpeaking {
             reading = found
@@ -997,6 +1024,15 @@ if CommandLine.arguments.contains("--self-test") {
     precondition(labelTrust(app: "zoom.us", title: "Zoom Meeting") == .all)
     precondition(mayHoldCall(app: "Microsoft Teams", title: "Weekly sync | Microsoft Teams"))
     precondition(!mayHoldCall(app: "Safari", title: "News"))
+    var waker = TreeWaker()
+    let asks = stride(from: 0.0, to: 12, by: 0.5).filter { t in
+        let ask = waker.shouldAsk(7, at: t)
+        waker.saw(7, largestTree: 13)
+        return ask
+    }
+    precondition(asks == [0, 10])                                     // quiet long enough to switch on
+    waker.saw(7, largestTree: 700)
+    precondition(!waker.shouldAsk(7, at: 60) && waker.shouldAsk(8, at: 60))
     print("Speaker watcher parser checks passed")
     exit(0)
 }
