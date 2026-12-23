@@ -170,9 +170,12 @@ def detect_gcloud_project() -> Optional[str]:
             lines = (home / f"configurations/config_{name}").read_text().splitlines()
         except OSError:
             return None
-        for line in lines:
+        section = ""
+        for line in map(str.strip, lines):
+            if line.startswith("["):
+                section = line.strip("[]").strip()
             key, _, value = line.partition("=")
-            if key.strip() == "project" and value.strip():
+            if section == "core" and key.strip() == "project" and value.strip():
                 return value.strip()
         return None
 

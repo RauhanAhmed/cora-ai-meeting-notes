@@ -365,7 +365,7 @@ class GeminiText(_Remote):
             import credentials
             self._client = credentials.build_gemini_client()
         config: dict[str, Any] = {"system_instruction": system or None, "max_output_tokens": max_tokens}
-        quick = trace in QUICK_PASSES and self.model.startswith("gemini-3")
+        quick = trace in QUICK_PASSES and "gemini-3" in self.model
 
         def call() -> Any:
             if quick:

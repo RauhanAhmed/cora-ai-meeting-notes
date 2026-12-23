@@ -155,7 +155,7 @@ def clean_track_audio(src: Path, dst: Path) -> bool:
     whichever track measures quieter across the whole recording by the
     measured gap, capped so its peak stays under -1 dBFS (no clipping) and
     the boost itself never exceeds +15dB (never amplify a near-silent/dead
-    track into audible noise). Returns False — leaving dst untouched — on
+    track into audible noise). Returns False, with no dst, on
     any failure or if either track can't be measured at all, so callers
     fall back to a plain copy.
     """
@@ -171,7 +171,7 @@ def clean_track_audio(src: Path, dst: Path) -> bool:
     sys_gain = min(-gap, MAX_BOOST_DB, max(0.0, -HEADROOM_DB - sys_peak)) if gap < 0 else 0.0
 
     ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
-    from pipeline.audio import ALIGN_TRACK, aac_encoder
+    from pipeline.audio import ALIGN_TRACK
     denoise = "afftdn=nr=20:nf=-45:tn=1"
     # The archived file MUST keep mic and system audio as two separate
     # tracks: speaker attribution ("You" vs. the other participants) is
@@ -184,17 +184,23 @@ def clean_track_audio(src: Path, dst: Path) -> bool:
         f"[0:a:0]{ALIGN_TRACK},highpass=f=120,{denoise},volume={mic_gain:.1f}dB[a0];"
         f"[0:a:1]{ALIGN_TRACK},{denoise},volume={sys_gain:.1f}dB[a1]"
     )
-    try:
-        subprocess.run(
-            [
-                ffmpeg, "-y", "-i", str(src), "-filter_complex", filter_complex,
-                "-map", "[a0]", "-map", "[a1]", "-c:a", aac_encoder(ffmpeg), "-b:a", "128k", str(dst),
-            ],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        return dst.exists() and dst.stat().st_size > 0
-    except Exception:
-        return False
+    return _encode_aac(ffmpeg, ["-i", str(src), "-filter_complex", filter_complex, "-map", "[a0]", "-map", "[a1]"], dst)
+
+
+def _encode_aac(ffmpeg: str, args: list[str], dst: Path) -> bool:
+    """Run ffmpeg into an AAC file. Apple's encoder refuses a few formats (above
+    48 kHz), so ffmpeg's own is the second try; a failure leaves no file behind."""
+    from pipeline.audio import aac_encoder
+    for encoder in dict.fromkeys((aac_encoder(ffmpeg), "aac")):
+        try:
+            subprocess.run([ffmpeg, "-y", *args, "-c:a", encoder, "-b:a", "128k", str(dst)],
+                           check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if dst.exists() and dst.stat().st_size > 0:
+                return True
+        except (OSError, subprocess.SubprocessError) as exc:
+            print(f"[Archive] {encoder} could not write {dst.name}: {type(exc).__name__}", flush=True)
+        dst.unlink(missing_ok=True)
+    return False
 
 
 PLAYBACK_NAME = "playback.m4a"
@@ -220,7 +226,7 @@ def build_playback_mix(src: Path, dst: Path) -> bool:
     leaking from your speakers into the mic doesn't double up."""
     if audio_stream_count(src) < 2:
         return False
-    from pipeline.audio import ALIGN_TRACK, aac_encoder
+    from pipeline.audio import ALIGN_TRACK
     ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
     # Both tracks are padded with silence and the output cut to the full
     # recording length: sidechaincompress ends when its sidechain does, so a
@@ -231,16 +237,7 @@ def build_playback_mix(src: Path, dst: Path) -> bool:
         "[mic][sys_sc]sidechaincompress=threshold=0.001:ratio=20:attack=1:release=80[ducked_mic];"
         "[ducked_mic][sys_mix]amix=inputs=2:duration=longest:dropout_transition=0[a]"
     )
-    try:
-        subprocess.run(
-            [ffmpeg, "-y", "-i", str(src), "-filter_complex", filter_complex, "-t", f"{probe_audio(src):.3f}",
-             "-map", "[a]", "-c:a", aac_encoder(ffmpeg), "-b:a", "128k", str(dst)],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        return dst.exists() and dst.stat().st_size > 0
-    except Exception:
-        dst.unlink(missing_ok=True)
-        return False
+    return _encode_aac(ffmpeg, ["-i", str(src), "-filter_complex", filter_complex, "-t", f"{probe_audio(src):.3f}", "-map", "[a]"], dst)
 
 
 def load_voice_memo_titles(config: dict) -> dict:

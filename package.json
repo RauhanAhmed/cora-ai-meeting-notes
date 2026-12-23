@@ -15,6 +15,9 @@
   "build": {
     "appId": "ai.cora.desktop",
     "productName": "Cora AI Meeting Notes",
+    "electronLanguages": [
+      "en"
+    ],
     "mac": {
       "category": "public.app-category.productivity",
       "target": [

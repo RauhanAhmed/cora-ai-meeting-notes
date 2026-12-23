@@ -159,6 +159,20 @@ if not sys.flags.ignore_environment and not os.environ.get("PYTHONPYCACHEPREFIX"
 PY
   mv "$REQ.next" "$REQ"  # last, so a failed install is never reused
 fi
+# Leave out what the app never loads. llama-cpp-python installs its libraries
+# twice (site-packages/lib beside its own llama_cpp/lib) and wheels cannot hold
+# links, so each library is there three times over.
+SITE="$RUNTIME/lib/python3.11/site-packages"
+if [[ -d "$SITE/llama_cpp/lib" ]]; then
+  for lib in "$SITE"/llama_cpp/lib/*.dylib; do rm -f "$SITE/lib/$(basename "$lib")"; done
+  for lib in "$SITE"/llama_cpp/lib/*.1.dylib; do
+    for copy in "${lib%.1.dylib}.dylib" "${lib%.dylib}.0.0.dylib"; do
+      [[ -L "$copy" || ! -f "$copy" ]] || ! cmp -s "$lib" "$copy" || ln -sf "$(basename "$lib")" "$copy"
+    done
+  done
+fi
+rm -rf "$SITE"/pip "$SITE"/pip-*.dist-info "$RUNTIME/lib/python3.11/ensurepip" \
+  "$RUNTIME"/lib/{tcl,tk,itcl,thread}[0-9]* "$RUNTIME"/lib/libtcl* "$RUNTIME"/lib/libtk* "$RUNTIME"/lib/python3.11/lib-dynload/_tkinter*
 "$RUNTIME/bin/python3" -c "import $LOCAL_ML, huggingface_hub, numpy, requests, mcp, google.genai, cryptography.hazmat.bindings._rust; print('runtime imports OK')"
 # Nothing in the runtime may need a library that only this Mac has.
 STRAY="$(find "$RUNTIME" -type f \( -name '*.so' -o -name '*.dylib' \) -print0 | while IFS= read -r -d '' f; do

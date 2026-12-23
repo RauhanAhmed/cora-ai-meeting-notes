@@ -61,3 +61,23 @@ def test_the_cloud_project_is_read_without_starting_gcloud(tmp_path, monkeypatch
     (folder.parent / "active_config").write_text("work\n")
     (folder / "config_work").write_text("[core]\naccount = a@example.com\nproject = demo-project\n")
     assert credentials.detect_gcloud_project() == "demo-project"
+    (folder / "config_work").write_text("[compute]\nproject = elsewhere\n[core]\naccount = a@example.com\n")
+    assert credentials.detect_gcloud_project() is None, "only [core] names the active project"
+
+
+def test_a_format_apples_encoder_refuses_is_still_archived(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
+
+    import voice_memo_pipeline as vmp
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("needs ffmpeg")
+    src = tmp_path / "hi.mov"
+    tone = "sine=frequency=440:sample_rate=96000:duration=1"
+    subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i", tone, "-f", "lavfi", "-i", tone, "-map", "0:a", "-map", "1:a",
+                    "-c:a", "pcm_s16le", str(src)], check=True)
+    assert vmp.clean_track_audio(src, tmp_path / "clean.mov") and vmp.audio_stream_count(tmp_path / "clean.mov") == 2
+    assert vmp.build_playback_mix(src, tmp_path / "mix.m4a")
+    broken = tmp_path / "broken.mov"
+    assert not vmp._encode_aac(ffmpeg, ["-i", str(tmp_path / "missing.mov")], broken) and not broken.exists()
