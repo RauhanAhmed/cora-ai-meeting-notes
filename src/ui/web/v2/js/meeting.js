@@ -215,7 +215,7 @@ function drawTabs(){
 }
 
 function propertyRows(r){
-  const people = (r.participant_names || []).length ? r.participant_names : voiceLanes(r).map(l => l.name).filter(n => !/^(participant|unknown|speaker)\b/i.test(n));
+  const people = (r.participant_names || []).length ? r.participant_names : voiceLanes(r).map(l => l.name).filter(n => !/^(participant|unknown|speaker)[\s_]*\w?\d*$/i.test(n));
   const folderOptions = `<option value="">No folder</option>${store.folders.map(f => `<option value="${esc(f.id)}"${f.id === r.folder_id ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}`;
   const extra = surfacesOf(mt.rows, 'recording.property').map(c => `<span class="k">${surfaceMark(c)} ${esc(c.label)}</span><span class="v">${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.detail || 'Open')} ↗</a>` : esc(c.detail || '')}</span>`).join('');
   return `<div class="props" id="props">
@@ -241,7 +241,7 @@ function drawMeeting(){
   $('#topActions').innerHTML = (PENDING.has(r.analysis_stage) ? '' : '<button type="button" class="btn sm" data-open-menu="export" aria-haspopup="menu">Export</button> ')
     + '<button type="button" class="ib" id="meetingMenu" data-open-menu aria-haspopup="menu" aria-label="More actions" title="More actions">' + glyph('more') + '</button>';
   host.innerHTML = `<article class="doc">
-    <h1 class="title" id="meetingTitle" contenteditable="true" role="textbox" aria-label="Meeting title" spellcheck="false">${esc(r.title || '')}</h1>
+    <h1 class="title${(r.title || '').length > 70 ? ' long' : ''}" id="meetingTitle" contenteditable="true" role="textbox" aria-label="Meeting title" spellcheck="false">${esc(r.title || '')}</h1>
     ${propertyRows(r)}${liveBar(r)}<div id="voices"></div>
     <div class="tabs" id="tabs" role="tablist" aria-label="Meeting views"></div>
     <div id="tabBody" role="tabpanel"></div></article>`;

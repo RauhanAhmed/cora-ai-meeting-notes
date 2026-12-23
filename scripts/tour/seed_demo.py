@@ -38,7 +38,7 @@ for rec_id, title, when, secs, speakers, summary, items in MEETINGS:
     segs, t = [], 0
     for i, name in enumerate(speakers * 2):
         sid = f"speaker_{speakers.index(name) + 1}"
-        segs.append({"speaker_id": sid, "start": f"{t // 60:02d}:{t % 60:02d}",
+        segs.append({"speaker_id": sid, "speaker_name": name, "start": f"{t // 60:02d}:{t % 60:02d}",
                      "end": f"{(t + 40) // 60:02d}:{(t + 40) % 60:02d}", "text": f"{summary.split('.')[0]}."})
         t += 45
     db.update_recording_data(rec_id, "diarization", {

@@ -128,7 +128,7 @@ function drawHome(){
   if(focused){ const s = $('#homeSearch'); s.focus(); }
 }
 definePage('home', { title: 'Home', render: renderHome });
-onStoreChange(() => { if(shell.page === 'home') { if(document.activeElement?.closest?.('.filters')) renderMeetingRows(); else drawHome(); } });
+onStoreChange(() => { if(shell.page === 'home') { if(document.activeElement?.closest?.('.find,.filters')) renderMeetingRows(); else drawHome(); } });
 
 function markFilters(){
   const n = filtersInUse(), b = $('#homeFiltersBtn'); if(!b) return;

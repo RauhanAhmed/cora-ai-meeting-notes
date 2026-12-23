@@ -2,7 +2,7 @@
 // settings keys as the classic look. Plugin settings arrive as
 // app.settings_section contributions and get a panel each, drawn by Cora.
 // Reuses js/processing.js (Processing profile incl. Live captions),
-// js/model-setup.js (model downloads) and js/providers.js (Where models run;
+// js/model-setup.js (model downloads) and js/providers.js (AI providers;
 // its markup is parked in #v2Park and moved into the panel when shown).
 // Classic script sharing global scope with the other v2 files.
 
@@ -112,7 +112,7 @@ defineSettingsPanel('plugins', { title: 'Plugins', async render(host){
 defineSettingsPanel('mcp', { title: 'Claude & ChatGPT', async render(host){
   const res = await api('/api/mcp/config');
   const block = (title, help, text, id) => `<h3 class="sec">${esc(title)}</h3><p class="muted">${help}</p><pre class="box" id="${id}">${esc(text)}</pre><button class="btn sm" type="button" data-copy-pre="${id}">Copy</button>`;
-  host.innerHTML = `${head('Claude Desktop & ChatGPT (MCP)', 'Cora includes a Model Context Protocol server: point Claude Desktop, Cursor, Windsurf or ChatGPT at it to query your transcripts and notes.')}
+  host.innerHTML = `${head('Claude & ChatGPT', 'Cora includes a Model Context Protocol server: point Claude Desktop, Cursor, Windsurf or ChatGPT at it to query your transcripts and notes.')}
     ${block('Claude Desktop', 'Add to <code>~/Library/Application Support/Claude/claude_desktop_config.json</code>:', JSON.stringify(res.claude_desktop_config, null, 2), 'mcpDesktop')}
     ${block('Cursor / Windsurf', 'Add to your project’s <code>.cursor/mcp.json</code>:', JSON.stringify(res.cursor_config, null, 2), 'mcpCursor')}
     ${block('Claude Code CLI', 'Run in your terminal:', res.claude_code_command || '', 'mcpCli')}`;

@@ -26,6 +26,12 @@ test('each speaker gets a lane with their share, most talkative first, and the s
   assert.deepEqual(p.$$('#props .tag').map(text).map((t) => t.replace(/^\S+ /, '')), ['Asha Rao', 'Priya']);
 });
 
+test('placeholder names are not listed as people', async () => {
+  const p = await open(record([seg('Speaker 1', '00:00', '00:20'), seg('speaker_2', '00:20', '00:30'), seg('Speaker B', '00:30', '00:40')]));
+  assert.equal(p.$$('#props .tag').length, 0);
+  assert.equal(p.$$('.lane').length, 3);
+});
+
 test('no ribbon for one voice, gaps are not speech, and odd times or names cannot break the page', async () => {
   let p = await open(record([seg('You', '00:00', '00:20')]));
   assert.equal(p.$('.ribbon'), null);
@@ -42,4 +48,15 @@ test('a time in the ribbon opens the transcript at that turn', async () => {
   assert.equal(p.$('.found').dataset.start, '00:20');
   p.run('showMoment(3690)');
   assert.ok(p.$$('.timeline-turn')[2].classList.contains('found'), 'minutes above 60 are read as minutes');
+});
+
+test('every speaker can be shown, and a name goes to their first words', async () => {
+  const p = await open(record(Array.from({ length: 9 }, (_, i) => seg(`Guest ${i}`, `00:${10 + i}`, `00:${11 + i}`))));
+  const shown = () => p.$$('.ribbon .lane').filter((l) => !l.hidden).length;
+  assert.equal(shown(), 6);
+  await p.click('[data-more-voices]');
+  assert.equal(shown(), 9);
+  assert.equal(p.$('[data-more-voices]'), null);
+  await p.click(p.$$('[data-voice-from]')[8]);
+  assert.equal(p.$('.found').dataset.start, '00:18');
 });

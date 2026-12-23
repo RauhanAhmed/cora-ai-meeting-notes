@@ -1,11 +1,11 @@
 :root{
   /* --- the v2 shell's palette (v2/shell.css): ink, pine, red for recording --- */
   --paper:#f7f8f7; --surface:#ffffff; --surface-2:#eff2f0;
-  --ink:#161a18; --ink-secondary:#4b534f; --ink-muted:#69726d;
+  --ink:#161a18; --ink-secondary:#4b534f; --ink-muted:#606964;
   --hairline:#dfe4e1;
   --amber:#1c6b57; --amber-soft:#e4f0ec;
   --teal:#1c6b57; --teal-soft:#e4f0ec;
-  --coral:#cf2f2b; --coral-soft:#fcebea;
+  --coral:#c42a26; --coral-soft:#fcebea;
   --violet:#1c6b57; --violet-soft:#e4f0ec;
   --shadow:rgba(16,24,20,.08);
 

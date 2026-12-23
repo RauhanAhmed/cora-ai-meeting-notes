@@ -62,6 +62,16 @@ test('Home lists meetings with date, people, length, status, progress and failur
   assert.equal(p.run('shell.page'), 'home', 'Retry does not open the meeting');
 });
 
+test('a refresh while you type in the search keeps the box, and long meetings show hours', async () => {
+  const p = await open();
+  const box = p.$('#homeSearch');
+  box.focus();
+  p.run('storeChanged()');
+  assert.equal(p.$('#homeSearch'), box);
+  assert.equal(p.run('fmtDuration(6503)'), '1:48:23');
+  assert.equal(p.run('fmtDuration(2520)'), '42:00');
+});
+
 test('Home filters: search, folder, status, person and dates', async () => {
   const p = await open();
   const titles = () => p.$$('#homeRows .mrow .t').map(text);

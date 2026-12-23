@@ -1,6 +1,6 @@
 // Who spoke, at a glance: one color per speaker in a meeting, used by the
 // transcript names and the voice ribbon (each speaker's turns over the call).
-// Clicking the ribbon opens the transcript at that moment.
+// Clicking the ribbon opens the transcript at that moment; a name, at their first words.
 // Classic script sharing global scope with the other v2 files.
 
 const VOICES = 8;          // --v0 … --v7 in shell.css; you are always --v0
@@ -41,12 +41,12 @@ function voiceRibbon(record){
   const total = lanes.reduce((sum, l) => sum + l.seconds, 0) || 1;
   const pct = n => `${(100 * n).toFixed(2)}%`;
   const rest = lanes.length - RIBBON_ROWS;
-  return `<section class="ribbon" aria-label="Who spoke when">${lanes.slice(0, RIBBON_ROWS).map(l => {
+  return `<section class="ribbon" aria-label="Who spoke when">${lanes.map((l, i) => {
     const share = Math.round(100 * l.seconds / total);
-    return `<div class="lane" style="--v:${voiceColor(l.name)}"><span class="lane-n" title="${esc(l.name)}">${esc(l.name)}</span>
+    return `<div class="lane" style="--v:${voiceColor(l.name)}"${i >= RIBBON_ROWS ? ' hidden' : ''}><button type="button" class="lane-n" data-voice-from="${l.spans[0][0]}" title="${esc(l.name)}: go to their first words">${esc(l.name)}</button>
       <div class="lane-t" data-ribbon="${end}" role="img" aria-label="${esc(l.name)}: ${share}% of the talking, ${plural(l.turns, 'turn')}">${l.spans.map(([a, b]) => `<i style="left:${pct(a / end)};width:${pct((b - a) / end)}"></i>`).join('')}</div>
       <span class="lane-p" aria-hidden="true">${share}%</span></div>`;
-  }).join('')}${rest > 0 ? `<p class="lane-more">and ${plural(rest, 'more speaker')}</p>` : ''}</section>`;
+  }).join('')}${rest > 0 ? `<button type="button" class="lane-more linkish" data-more-voices>Show ${plural(rest, 'more speaker')}</button>` : ''}</section>`;
 }
 
 // Open the transcript at the turn being spoken at `seconds`.
@@ -61,6 +61,10 @@ function showMoment(seconds){
   setTimeout(() => at.classList.remove('found'), 1600);
 }
 addEventListener('click', event => {
+  const name = event.target.closest('[data-voice-from]');
+  if(name){ showMoment(Number(name.dataset.voiceFrom)); return; }
+  const more = event.target.closest('[data-more-voices]');
+  if(more){ $$('.ribbon .lane').forEach(l => { l.hidden = false; }); more.remove(); return; }
   const lane = event.target.closest('[data-ribbon]');
   if(!lane || !lane.getBoundingClientRect) return;
   const box = lane.getBoundingClientRect();

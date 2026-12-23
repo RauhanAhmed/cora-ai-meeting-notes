@@ -128,7 +128,7 @@ async function loadProcessingControls(hostId, { manual = false, embedded = false
     <p class="muted">${rec ? `Suggested for this ${hw.architecture === 'arm64' ? 'Apple Silicon' : 'Intel'} Mac${hw.memory_gb ? ` with ${esc(hw.memory_gb)} GB of memory` : ''}: ${esc(PROCESSING_MODE_NAMES[rec.recommended_mode])}. ${esc((rec.modes[rec.recommended_mode]?.reason || '').replace(/^Best for this Mac(: |\.)/, '').replace(/^./, c => c.toUpperCase()))}` : ''}</p>
     ${field('transcription', 'Speech to text', speechOptions.map(([id, name]) => option(id, name, speechChoice(pref))).join(''))}
     ${field('provider','Notes written by',[['local_mlx','On this Mac'],['gemini','Google Gemini'],['openai','OpenAI'],['anthropic','Anthropic'],['openrouter','OpenRouter'],['groq','Groq'],['ollama','Ollama (this Mac)'],['lmstudio','LM Studio (this Mac)'],['custom','Custom endpoint']].map(([id,name])=>option(id,name,pref.provider)).join(''))}
-    ${field('template', 'Notes format', option('auto','Pick one for each meeting',pref.template) + data.templates.map(t=>option(t.id,t.name,pref.template)).join(''))}
+    ${field('template', 'Notes format', option('auto','Chosen for each meeting',pref.template) + data.templates.map(t=>option(t.id,t.name,pref.template)).join(''))}
     ${liveField(pref, data.live)}
     <details ${manual ? 'open' : ''}><summary>Advanced</summary>
     <label>Notes model<input class="auth-input" data-processing="model" value="${esc(pref.model)}" placeholder="Leave empty for the default"></label>

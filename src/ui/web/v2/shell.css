@@ -4,9 +4,9 @@
    keeps a voice color (--v0 is you) across the ribbon, transcript and avatars.
    Dark follows macOS unless Settings › Appearance sets data-theme on <html>. */
 :root{
-  --bg:#ffffff;--bg2:#f7f8f7;--side:#f3f5f4;--hover:#eaedeb;--ink:#161a18;--ink2:#4b534f;--ink3:#69726d;
+  --bg:#ffffff;--bg2:#f7f8f7;--side:#f3f5f4;--hover:#eaedeb;--ink:#161a18;--ink2:#4b534f;--ink3:#606964;
   --line:#e8ebe9;--line2:#d8ddda;--accent:#1c6b57;--accent2:#14523f;--accentSoft:#e4f0ec;--fill:#161a18;--fill2:#333a36;--onFill:#ffffff;
-  --green:#1c6b57;--greenSoft:#e4f0ec;--amber:#8f5208;--amberSoft:#fbf0dc;--red:#cf2f2b;--redSoft:#fcebea;--rec:#e23b36;
+  --green:#1c6b57;--greenSoft:#e4f0ec;--amber:#8f5208;--amberSoft:#fbf0dc;--red:#c42a26;--redSoft:#fcebea;--rec:#e23b36;
   --v0:#1c7d66;--v1:#3a6fc4;--v2:#c2571f;--v3:#a1479b;--v4:#8a6d0f;--v5:#c13c62;--v6:#3d7f8f;--v7:#6b6f2a;
   --shadow:0 0 0 .5px rgba(16,24,20,.10),0 2px 6px rgba(16,24,20,.05),0 16px 40px rgba(16,24,20,.13);
   --focus:0 0 0 2px var(--bg),0 0 0 4px var(--accent);
@@ -107,6 +107,7 @@ main{overflow:auto;position:relative;min-width:0}
 .page{max-width:920px;margin:0 auto;padding:20px 40px 120px}
 .doc{max-width:760px;margin:0 auto;padding:26px 40px 160px}
 h1.title{font-size:29px;line-height:1.18;letter-spacing:-.022em;margin:0 0 12px;font-weight:660;outline:none;border-radius:6px;text-wrap:balance}
+h1.title.long{font-size:22px;line-height:1.25}
 h1.title[contenteditable="true"]:hover{background:var(--bg2)}
 h1.ptitle{font-size:25px;letter-spacing:-.02em;margin:0;font-weight:660;line-height:1.25}
 .sub{color:var(--ink2);margin:4px 0 22px;max-width:62ch}
@@ -214,13 +215,14 @@ details.sgroup>summary{cursor:pointer}
 
 /* the voice ribbon: each speaker's turns across the call */
 .ribbon{margin:0 0 26px;display:grid;gap:7px}
-.lane{display:grid;grid-template-columns:84px 1fr 34px;align-items:center;gap:0 10px;font-size:12.5px}
-.lane-n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--v) 80%,var(--ink));font-weight:560}
+.lane{display:grid;grid-template-columns:116px 1fr 34px;align-items:center;gap:0 10px;font-size:12.5px}
+.lane-n{border:0;background:none;padding:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:color-mix(in srgb,var(--v) 80%,var(--ink));font-weight:560}
 .lane-t{position:relative;height:14px;cursor:pointer;border-radius:4px;background:color-mix(in srgb,var(--v) 9%,var(--bg))}
 .lane-t:hover{background:color-mix(in srgb,var(--v) 15%,var(--bg))}
 .lane-t i{position:absolute;top:0;bottom:0;min-width:2px;border-radius:3px;background:var(--v)}
 .lane-p{text-align:right;color:var(--ink3);font-variant-numeric:tabular-nums}
-.lane-more{margin:0 0 0 94px;font-size:12.5px;color:var(--ink3)}
+.lane-n:hover{text-decoration:underline;text-underline-offset:3px}
+.lane-more{justify-self:start;margin-left:126px;font-size:12.5px}
 
 .tabs{display:flex;align-items:center;gap:22px;margin-bottom:22px;border-bottom:1px solid var(--line);overflow-x:auto;scrollbar-width:none}
 .tabs button{border:0;background:none;padding:8px 0 9px;color:var(--ink3);font-weight:530;white-space:nowrap;box-shadow:inset 0 0 0 var(--ink)}
@@ -390,6 +392,6 @@ details[open]>summary::before{transform:rotate(45deg)}
 .tour-dots{display:flex;gap:5px;justify-content:center}.tour-dot{width:6px;height:6px;border-radius:50%;background:var(--line2)}.tour-dot.active{background:var(--ink)}
 .tour img.tour-image-small{object-fit:contain}
 
-@media (max-width:760px){.app{grid-template-columns:0 1fr}.app .side{visibility:hidden}.mrow.meet{grid-template-columns:62px minmax(0,1fr) 44px}.mrow.meet .avs{display:none}.lane{grid-template-columns:70px 1fr 32px}.doc,.page{padding:24px 16px 120px}.settings{grid-template-columns:1fr}}
+@media (max-width:760px){.app{grid-template-columns:0 1fr}.app .side{visibility:hidden}.mrow.meet{grid-template-columns:62px minmax(0,1fr) 44px}.mrow.meet .avs{display:none}.lane{grid-template-columns:86px 1fr 32px}.lane-more{margin-left:96px}h1.title{font-size:23px}.doc,.page{padding:24px 16px 120px}.settings{grid-template-columns:1fr}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 #memoryAdd{min-width:260px}

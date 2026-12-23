@@ -421,7 +421,7 @@ def recording_item(folder: Path | dict, detailed: bool = False, *,
             entry = speaker_labels.get("speakers", {}).get(segment.get("speaker_id"), {})
             transcript_segments.append({
                 **segment,
-                "speaker_name": entry.get("name") or segment.get("speaker_id"),
+                "speaker_name": entry.get("name") or segment.get("speaker_name") or segment.get("speaker_id"),
                 "speaker_role": entry.get("role", ""),
                 "speaker_organization": entry.get("organization", ""),
             })
