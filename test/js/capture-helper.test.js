@@ -179,3 +179,17 @@ test('real adapter: every speaker-watch line except level meters lands in the pe
   assert.match(log, /SPEAKER_ACTIVE: Jane Doe/);
   assert.doesNotMatch(log, /AUDIO_LEVEL/, 'level meters stay out of the log');
 });
+
+test('real adapter: speaker-watch is told when the audio file starts', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cora-anchor-'));
+  const got = path.join(dir, 'anchor.txt');
+  const captureBin = stubBin(dir, 'dual-capture', 'console.log("Session timeline anchored by Mic track."); setTimeout(() => {}, 5000);');
+  const speakerWatchBin = stubBin(dir, 'speaker-watch', `process.stdin.once("data", (d) => require("fs").writeFileSync(${JSON.stringify(got)}, d)); setTimeout(() => {}, 5000);`);
+  const before = Date.now() / 1000;
+  const helper = createCaptureHelperFactory({ captureBin, speakerWatchBin }, { inboxDir: dir, logsDir: dir }, { exitTimeoutMs: 200 })({ recordingId: 'meeting_anchor' });
+  for (let i = 0; i < 100 && !(fs.existsSync(got) && fs.readFileSync(got, 'utf8')); i++) await new Promise((r) => setTimeout(r, 50));
+  const [word, epoch] = fs.readFileSync(got, 'utf8').trim().split(' ');
+  assert.equal(word, 'ANCHOR');
+  assert.ok(Number(epoch) >= before && Number(epoch) <= Date.now() / 1000);
+  await helper.stop();
+});

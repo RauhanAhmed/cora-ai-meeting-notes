@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Who said what, from the call app's own tiles.** Cora now reads the speaking mark on each participant's tile in Slack huddles, Google Meet, Microsoft Teams and Zoom, in the desktop apps and in the browser (Safari included). Teams meeting windows used to be skipped.
+- People talking over each other are tracked separately, and a turn ends when its mark goes away; before, silence kept crediting the last speaker.
+- Speaker turns are lined up with the audio file's own start instead of the watcher's.
+- The mic and call tracks now decide whether it was you, and the tiles decide which other person it was. When the call plays through your speakers into the mic, those turns are no longer written as yours if someone else's tile was lit.
+- Two people marked for about the same time stay "Participant" rather than a guess.
+
 ## 1.0.1 — 2026-11-26
 
 - **The new look is now the default.** Cora opens in it after updating (and after setup on a new install). Anyone who chose the classic look keeps it; to go back: Settings › Appearance › Back to the classic look.

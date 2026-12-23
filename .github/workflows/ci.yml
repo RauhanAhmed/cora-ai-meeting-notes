@@ -25,10 +25,11 @@ jobs:
           uv run ruff check python plugins tools tests
           npx eslint src
           node scripts/lint-ui.js
-      - name: Test
-        run: uv run pytest -m "not mlx"
+      # Before the tests: tests/test_call_tiles.py runs the built speaker-watch.
       - name: Build native helpers
         run: make build-native
+      - name: Test
+        run: uv run pytest -m "not mlx"
 
   secrets:
     runs-on: ubuntu-latest

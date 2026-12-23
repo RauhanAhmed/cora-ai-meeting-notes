@@ -6,22 +6,69 @@ import ApplicationServices
 // Monitors active meeting applications (Google Meet in Chrome/Brave/Edge/Safari, Zoom, Teams, Slack)
 // via macOS Accessibility APIs (AXUIElement) to track who is speaking in real time with exact names.
 
-struct SpeakerEvent: Codable {
+struct SpeakerEvent: Codable, Equatable {
     let start_sec: Double
     var end_sec: Double
     let speaker_name: String
     let source_app: String
+    var is_self: Bool = false
 }
 
-var timeline: [SpeakerEvent] = []
-var currentSpeaker: String? = nil
-var currentSpeakerStart: Double = 0.0
-var currentApp: String = ""
+// Who is marked as speaking, scan by scan, as turns. People can overlap, and a
+// turn ends when its mark goes away: a silent call must not keep crediting
+// whoever spoke last. Pure (times are passed in), so --self-test covers it.
+struct SpeakerTracker {
+    static let scanInterval = 0.5
+    // Apps blink the mark off between words; a gap up to this long is one turn.
+    static let hangover = 1.5
+    private struct Turn { let start: Double; var lastSeen: Double; let app: String; let isSelf: Bool }
+    private var open: [String: Turn] = [:]
+    private(set) var events: [SpeakerEvent] = []
+
+    /// Records one scan; returns the names that just started speaking.
+    mutating func update(_ speaking: [String: Bool], app: String, at now: Double) -> [String] {
+        closeTurns(at: now, all: false)
+        var started: [String] = []
+        for (name, isSelf) in speaking {
+            if open[name] != nil { open[name]!.lastSeen = now } else {
+                open[name] = Turn(start: now, lastSeen: now, app: app, isSelf: isSelf)
+                started.append(name)
+            }
+        }
+        return started.sorted()
+    }
+
+    mutating func finish(at now: Double) { closeTurns(at: now, all: true) }
+
+    private mutating func closeTurns(at now: Double, all: Bool) {
+        for (name, turn) in open where all || now - turn.lastSeen > Self.hangover {
+            events.append(SpeakerEvent(start_sec: turn.start, end_sec: min(now, turn.lastSeen + Self.scanInterval),
+                                       speaker_name: name, source_app: turn.app, is_self: turn.isSelf))
+            open[name] = nil
+        }
+        events.sort { ($0.start_sec, $0.speaker_name) < ($1.start_sec, $1.speaker_name) }
+    }
+}
+
+var tracker = SpeakerTracker()
 var outputFile: URL? = nil
-let startTime = Date()
+let launchTime = Date()
+// When the audio file's 0:00 happened. The capture helper opens the mic after
+// this process starts; Electron relays that moment on stdin ("ANCHOR <epoch>").
+var audioAnchor: Date? = nil
+// Apps light the mark a little after the voice starts.
+let indicatorLag = 0.4
 
 func elapsedSeconds() -> Double {
-    return Date().timeIntervalSince(startTime)
+    return Date().timeIntervalSince(launchTime)
+}
+
+/// A turn on this process's clock, moved onto the audio file's.
+func onAudioClock(_ event: SpeakerEvent, offset: Double) -> SpeakerEvent? {
+    let start = max(0, event.start_sec - offset), end = event.end_sec - offset
+    guard end - start >= 0.3 else { return nil }
+    return SpeakerEvent(start_sec: start, end_sec: end, speaker_name: event.speaker_name,
+                        source_app: event.source_app, is_self: event.is_self)
 }
 
 func formatTimestamp(_ seconds: Double) -> String {
@@ -31,42 +78,17 @@ func formatTimestamp(_ seconds: Double) -> String {
     return String(format: "%02d:%02d", m, sec)
 }
 
-func flushCurrentSpeaker(at time: Double) {
-    guard let spk = currentSpeaker else { return }
-    let duration = time - currentSpeakerStart
-    if duration >= 0.5 { // ignore micro-glitches under 500ms
-        timeline.append(SpeakerEvent(
-            start_sec: currentSpeakerStart,
-            end_sec: time,
-            speaker_name: spk,
-            source_app: currentApp
-        ))
-    }
-    currentSpeaker = nil
-}
-
-func updateSpeaker(_ name: String, from app: String) {
+func updateSpeakers(_ speaking: [String: Bool], from app: String) {
     let now = elapsedSeconds()
-    let cleanName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard !cleanName.isEmpty else { return }
-
-    if currentSpeaker == cleanName {
-        return // Still the same speaker talking
+    for name in tracker.update(speaking, app: app, at: now) {
+        print("[\(formatTimestamp(now))] SPEAKER_ACTIVE: \(name) (\(app))")
     }
-
-    // New speaker started
-    flushCurrentSpeaker(at: now)
-    currentSpeaker = cleanName
-    currentSpeakerStart = now
-    currentApp = app
-    
-    let line = "[\(formatTimestamp(now))] SPEAKER_ACTIVE: \(cleanName) (\(app))"
-    print(line)
     fflush(stdout)
 }
 
 func saveTimeline() {
-    flushCurrentSpeaker(at: elapsedSeconds())
+    tracker.finish(at: elapsedSeconds())
+    let offset = (audioAnchor?.timeIntervalSince(launchTime) ?? 0) + indicatorLag
     guard let outURL = outputFile else { return }
 
     struct FormattedTurn: Codable {
@@ -76,16 +98,18 @@ func saveTimeline() {
         let end_sec: Double
         let speaker_name: String
         let source_app: String
+        let is_self: Bool
     }
 
-    let formatted = timeline.map {
+    let formatted = tracker.events.compactMap { onAudioClock($0, offset: offset) }.map {
         FormattedTurn(
             start: formatTimestamp($0.start_sec),
             end: formatTimestamp($0.end_sec),
             start_sec: round($0.start_sec * 10) / 10,
             end_sec: round($0.end_sec * 10) / 10,
             speaker_name: $0.speaker_name,
-            source_app: $0.source_app
+            source_app: $0.source_app,
+            is_self: $0.is_self
         )
     }
 
@@ -146,7 +170,7 @@ func isValidPersonName(_ text: String) -> Bool {
     if trimmed.rangeOfCharacter(from: .decimalDigits) != nil { return false }
     
     let lower = trimmed.lowercased()
-    if ["participant", "unknown", "someone", "you", "everyone"].contains(lower) { return false }
+    if ["participant", "unknown", "someone", "nobody", "you", "everyone"].contains(lower) { return false }
     let uiWords = Set(["video", "audio", "settings", "microphone", "camera", "mute", "unmute", "share", "recording"])
     let words = Set(lower.components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty })
     if !words.isDisjoint(with: uiWords) { return false }
@@ -158,7 +182,8 @@ func isValidPersonName(_ text: String) -> Bool {
         "deployments", "loudspeaker", "keep_outline", "frame_person", "test_speakers", "draw", "keep", "channel"
     ]
     for bad in badTokens {
-        if lower.contains(bad) { return false }
+        // One-word entries match whole words only: "bot" must not reject "Abbott".
+        if bad.allSatisfy({ $0.isLetter }) ? words.contains(bad) : lower.contains(bad) { return false }
     }
     return true
 }
@@ -195,6 +220,180 @@ func extractParticipantName(_ text: String) -> String? {
         }
     }
     return nil
+}
+
+// ---- participant tiles ------------------------------------------------------
+// Every supported call app marks who is speaking inside that person's tile. The
+// web-based ones (Slack, Teams, and anything in a browser) do it with a CSS
+// class, which macOS Accessibility exposes as AXDOMClassList; Zoom desktop does
+// it in the tile's label. TileNode is a plain copy of the AX tree so the rules
+// run on fixtures (`--parse-tree`) without a call. App-specific strings live in
+// TileRules only: when an app changes its markup, that is the edit.
+struct TileNode: Codable {
+    var role: String = ""
+    var label: String = ""     // description, else title
+    var value: String = ""
+    var classes: [String] = []
+    var domId: String = ""
+    var children: [TileNode] = []
+
+    init() {}
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        role = try c.decodeIfPresent(String.self, forKey: .role) ?? ""
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        value = try c.decodeIfPresent(String.self, forKey: .value) ?? ""
+        classes = try c.decodeIfPresent([String].self, forKey: .classes) ?? []
+        domId = try c.decodeIfPresent(String.self, forKey: .domId) ?? ""
+        children = try c.decodeIfPresent([TileNode].self, forKey: .children) ?? []
+    }
+
+    func first<T>(_ pick: (TileNode) -> T?) -> T? {
+        if let hit = pick(self) { return hit }
+        for child in children { if let hit = child.first(pick) { return hit } }
+        return nil
+    }
+    func hasClass(_ wanted: Set<String>) -> Bool {
+        first { $0.classes.contains(where: wanted.contains) ? true : nil } ?? false
+    }
+}
+
+struct TileReading: Equatable {
+    var people: [String: Bool] = [:]    // name -> is the user
+    var speaking: Set<String> = []
+    var selfSpeaking = false            // marked, though the app names no one ("You are speaking")
+    mutating func add(_ name: String, isSelf: Bool, speaking marked: Bool) {
+        people[name] = (people[name] ?? false) || isSelf
+        if marked { speaking.insert(name) }
+    }
+}
+
+enum TileRules {
+    static let slackTile = "p-huddle_peer_tile"
+    static let slackSpeaking: Set<String> = ["p-huddle_peer_tile__overlay--active_speaker"]
+    static let slackOwnTileId = "huddle-grid-gridcell-self_"
+    // Meet's class names are generated and change between releases.
+    static let meetTile = "oZRSLe"
+    static let meetSpeaking: Set<String> = ["kssMZb", "BlxGDf"]
+    static let teamsSpeaking: Set<String> = ["vdi-frame-occlusion"]
+    static let zoomWebFrame = "__video-frame"
+    static let zoomWebFrameActive = "__video-frame--active"
+    static let zoomWebName = "video-avatar__avatar-footer"
+}
+
+/// "Asha Verma (Host, me)" -> ("Asha Verma", true). nil when it is not a name.
+func tilePerson(_ raw: String) -> (name: String, isSelf: Bool)? {
+    var text = raw.components(separatedBy: .newlines).first ?? ""
+    var isSelf = false
+    while let open = text.range(of: #"\s*\([^()]*\)\s*$"#, options: .regularExpression) {
+        let note = text[open].lowercased()
+        if note.range(of: #"\b(me|you)\b"#, options: .regularExpression) != nil { isSelf = true }
+        text.removeSubrange(open)
+    }
+    text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if text.hasPrefix("View "), text.hasSuffix(" profile") {
+        text = String(text.dropFirst(5).dropLast(8))
+        for possessive in ["'s", "’s"] where text.hasSuffix(possessive) { text = String(text.dropLast(2)) }
+    }
+    if text.lowercased() == "you" { return ("You", true) }
+    return isValidPersonName(text) ? (text, isSelf) : nil
+}
+
+/// What labels outside a recognised tile may say. A chat app's window is full of
+/// people who are not on the call ("View Asha's profile" beside each message).
+enum LabelTrust: String { case none, speaking, all }
+
+func labelTrust(app: String, title: String) -> LabelTrust {
+    let t = title.lowercased()
+    if app == "Slack" || t.contains("slack") { return t.contains("huddle") ? .all : .none }
+    return app == "Microsoft Teams" ? .speaking : .all
+}
+
+func readTiles(_ root: TileNode, labels: LabelTrust) -> TileReading {
+    var out = TileReading()
+    readTiles(root, labels: labels, into: &out)
+    return out
+}
+
+private func readTiles(_ node: TileNode, labels: LabelTrust, into out: inout TileReading) {
+    // Slack huddle, desktop or browser.
+    if node.classes.contains(TileRules.slackTile) {
+        let named = node.first { n in n.label.hasSuffix(" profile") ? tilePerson(n.label) : nil }
+        if let person = named {
+            out.add(person.name, isSelf: person.isSelf || node.domId.hasPrefix(TileRules.slackOwnTileId),
+                    speaking: node.hasClass(TileRules.slackSpeaking))
+        }
+        return
+    }
+    // Google Meet.
+    if node.classes.contains(TileRules.meetTile) {
+        let options = "More options for "
+        let named = node.first { n in n.label.hasPrefix(options) ? tilePerson(String(n.label.dropFirst(options.count))) : nil }
+            ?? node.first { n in n.role == "AXStaticText" ? tilePerson(n.value.isEmpty ? n.label : n.value) : nil }
+        if let person = named {
+            out.add(person.name, isSelf: person.isSelf, speaking: node.hasClass(TileRules.meetSpeaking))
+        }
+        return
+    }
+    // Teams, desktop (a web view) or browser: "Asha Verma, Unverified, muted, Context menu is available".
+    if node.role == "AXMenuItem", node.label.contains(","),
+       node.label.range(of: #"\b(un)?muted\b|\bvideo is\b|context menu"#, options: [.regularExpression, .caseInsensitive]) != nil {
+        let first = String(node.label.split(separator: ",")[0]).replacingOccurrences(of: " Unverified", with: "")
+        if let person = tilePerson(first) {
+            let isSelf = person.isSelf || node.label.range(of: "myself video", options: .caseInsensitive) != nil
+            out.add(person.name, isSelf: isSelf, speaking: node.hasClass(TileRules.teamsSpeaking))
+        }
+        return
+    }
+    // Zoom web client.
+    if node.classes.contains(where: { $0.hasSuffix(TileRules.zoomWebFrame) || $0.hasSuffix(TileRules.zoomWebFrameActive) }) {
+        let footer = node.first { n in n.classes.contains(TileRules.zoomWebName) ? n : nil }
+        let named = footer?.first { n in tilePerson(n.value.isEmpty ? n.label : n.value) }
+        if let person = named {
+            out.add(person.name, isSelf: person.isSelf,
+                    speaking: node.classes.contains { $0.hasSuffix(TileRules.zoomWebFrameActive) })
+        }
+        return
+    }
+    // Labels: Zoom desktop's tiles, Teams' compact window, Webex, older layouts.
+    // Labels only, never text content: a message can say "Asha is speaking" too.
+    if labels != .none, !node.label.isEmpty {
+        if node.label.lowercased().hasPrefix("you are speaking") {
+            out.selfSpeaking = true
+        } else if let name = findSpeakingInText(node.label), let person = tilePerson(name) {
+            out.add(person.name, isSelf: person.isSelf, speaking: true)
+        } else if labels == .all, let name = extractParticipantName(node.label), let person = tilePerson(name) {
+            out.add(person.name, isSelf: person.isSelf, speaking: false)
+        }
+    }
+    for child in node.children { readTiles(child, labels: labels, into: &out) }
+}
+
+/// Copies an AX tree, giving up at the deadline or the node cap: a slow window
+/// costs this scan its answer, never the watcher.
+struct TreeCopier {
+    static let attributes = [kAXRoleAttribute, kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute,
+                             "AXDOMClassList", "AXDOMIdentifier", kAXChildrenAttribute] as [String]
+    let deadline: Date
+    var nodesLeft = 8000
+    var truncated = false
+
+    mutating func copy(_ element: AXUIElement, depth: Int = 0) -> TileNode {
+        var node = TileNode()
+        guard depth <= 60, nodesLeft > 0, Date() < deadline else { truncated = true; return node }
+        nodesLeft -= 1
+        var ref: CFArray?
+        guard AXUIElementCopyMultipleAttributeValues(element, Self.attributes as CFArray, AXCopyMultipleAttributeOptions(), &ref) == .success,
+              let v = ref as? [AnyObject], v.count == Self.attributes.count else { return node }
+        node.role = v[0] as? String ?? ""
+        let description = v[1] as? String ?? ""
+        node.label = description.isEmpty ? (v[2] as? String ?? "") : description
+        node.value = v[3] as? String ?? ""
+        node.classes = v[4] as? [String] ?? []
+        node.domId = v[5] as? String ?? ""
+        for child in v[6] as? [AXUIElement] ?? [] { node.children.append(copy(child, depth: depth + 1)) }
+        return node
+    }
 }
 
 var knownParticipants: Set<String> = []
@@ -238,103 +437,13 @@ func debugPrint(_ role: String, _ attr: String, _ value: String, depth: Int) {
     print("[AX-DUMP]\(indent) role=\(role) \(attr)=\"\(trimmed.prefix(120))\"")
 }
 
-// Full, type-agnostic attribute dump for one element — every attribute name
-// AX reports for it, whatever the value's actual type (string, bool,
-// number, AXValue struct, array, etc.), not just the 4 fixed string
-// attributes the normal scan checks. Only called for participant tiles
-// (AXTabGroup) and their direct children, since that's specifically where
-// a "who's speaking" signal — if AX exposes one at all, in ANY form — would
-// have to live. Aimed at the 3+ participant case: mic-vs-system audio can
-// only ever say "not you", never which of several others is talking, so if
-// that's solvable at all it has to come from something AX exposes here
-// that the narrower string-only dump could have missed entirely.
-func dumpAllAttributes(_ element: AXUIElement, depth: Int) {
-    var namesRef: CFArray?
-    guard AXUIElementCopyAttributeNames(element, &namesRef) == .success,
-          let names = namesRef as? [String] else { return }
-    let indent = String(repeating: "  ", count: min(depth, 8))
-    for attrName in names {
-        var val: AnyObject?
-        guard AXUIElementCopyAttributeValue(element, attrName as CFString, &val) == .success, let v = val else { continue }
-        let desc: String
-        switch v {
-        case let s as String: desc = "\"\(s.prefix(120))\""
-        case let n as NSNumber: desc = "\(n)"
-        case let arr as NSArray:
-            // AXDOMClassList in particular can carry a toggled CSS class
-            // (e.g. an "active speaker" ring/border class) that never shows
-            // up as visible text anywhere else in the tree — collapsing
-            // this to just a count would hide exactly that signal.
-            if let strings = arr as? [String], !strings.isEmpty {
-                desc = "[\(strings.prefix(20).joined(separator: ", "))]" + (strings.count > 20 ? ", …(\(strings.count) total)" : "")
-            } else {
-                desc = "<array of \(arr.count)>"
-            }
-        default: desc = "\(v)"
-        }
-        print("[AX-FULL]\(indent) \(attrName) = \(desc)")
-    }
-}
-
-func traverseElement(_ element: AXUIElement, depth: Int = 0, appName: String, dumping: Bool, insideParticipantTile: Bool = false) -> String? {
-    if depth > 28 { return nil }
-
-    var roleVal: AnyObject?
-    AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleVal)
-    let role = (roleVal as? String) ?? "?"
-
-    var isParticipantTile = insideParticipantTile
-    var activeSpeaker: String? = nil
-
-    // Check title, description, help, value
-    let attrs: [(String, CFString)] = [
-        ("description", kAXDescriptionAttribute as CFString),
-        ("title", kAXTitleAttribute as CFString),
-        ("value", kAXValueAttribute as CFString),
-        ("help", kAXHelpAttribute as CFString),
-    ]
-    for (name, attr) in attrs {
-        var val: AnyObject?
-        if AXUIElementCopyAttributeValue(element, attr, &val) == .success,
-           let strVal = val as? String, !strVal.isEmpty {
-            if dumping { debugPrint(role, name, strVal, depth: depth) }
-            if let participant = extractParticipantName(strVal) {
-                isParticipantTile = true  // this whole subtree is one person's video tile
-                if !knownParticipants.contains(participant) {
-                    knownParticipants.insert(participant)
-                    saveParticipantsIfChanged()
-                }
-            }
-            if activeSpeaker == nil, let speaker = findSpeakingInText(strVal) {
-                activeSpeaker = speaker
-                if isValidPersonName(speaker) && !knownParticipants.contains(speaker) {
-                    knownParticipants.insert(speaker)
-                    saveParticipantsIfChanged()
-                }
-            }
-        }
-    }
-
-    // Dump EVERY attribute (any type, not just the 4 checked above) for a
-    // participant tile and everything under it — a "who's speaking" signal,
-    // if AX exposes one in any form, has to be somewhere in here.
-    if dumping && isParticipantTile {
-        dumpAllAttributes(element, depth: depth)
-    }
-
-    // Check children
-    var childrenVal: AnyObject?
-    if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenVal) == .success,
-       let children = childrenVal as? [AXUIElement] {
-        for child in children {
-            if let found = traverseElement(child, depth: depth + 1, appName: appName, dumping: dumping, insideParticipantTile: isParticipantTile) {
-                if activeSpeaker == nil {
-                    activeSpeaker = found
-                }
-            }
-        }
-    }
-    return activeSpeaker
+/// The rare DEBUG dump of a meeting window (role, labels, classes), so a
+/// changed app layout can be diagnosed from the per-recording log. Labels only
+/// for Zoom's meeting window: other windows also hold chats and documents.
+func dumpTree(_ node: TileNode, labels: Bool, depth: Int = 0) {
+    if labels { debugPrint(node.role, "label", node.label, depth: depth) }
+    debugPrint(node.role, "classes", node.classes.joined(separator: " "), depth: depth)
+    for child in node.children { dumpTree(child, labels: labels, depth: depth + 1) }
 }
 
 var emittedMeetingTitles = Set<String>()
@@ -557,6 +666,8 @@ let googleMeetSnapshotJS = #"""
                 const alt = clean(img.alt);
                 if (alt && alt.length <= 60 && !/avatar|image|photo|emoji/i.test(alt)) names.add(alt);
             });
+            const profile = [...tile.querySelectorAll('[aria-label]')].map(el => clean(el.getAttribute('aria-label')).match(profileRe)).find(Boolean);
+            if (profile && tile.querySelectorAll('.p-huddle_peer_tile__overlay--active_speaker').length) speaking.add(profile[1].trim());
             const label = clean(tile.getAttribute('aria-label'));
             if (/speaking/i.test(label)) {
                 const who = label.replace(/\s*(?:is\s+)?speaking.*$/i, '').trim();
@@ -574,7 +685,10 @@ let googleMeetSnapshotJS = #"""
     }
     scope.querySelectorAll('[data-participant-id]').forEach(tile => {
         const name = tileName(tile);
-        if (name && name.length <= 60 && !name.includes(':')) names.add(name);
+        if (name && name.length <= 60 && !name.includes(':')) {
+            names.add(name);
+            if (tile.querySelector('.kssMZb, .BlxGDf')) speaking.add(name);
+        }
     });
     scope.querySelectorAll('[aria-label^="More options for "]').forEach(el => {
         const name = explicitName(el.getAttribute('aria-label'));
@@ -597,10 +711,12 @@ let googleMeetSnapshotJS = #"""
 })()
 """#
 
-func scanBrowserGoogleMeet(browserName: String) {
+func scanBrowserGoogleMeet(browserName: String, into reading: inout TileReading) {
     let escapedJS = googleMeetSnapshotJS.replacingOccurrences(of: "\\", with: "\\\\")
                                          .replacingOccurrences(of: "\"", with: "\\\"")
                                          .replacingOccurrences(of: "\n", with: " ")
+    // Safari's dictionary words this differently from the Chromium browsers'.
+    let runJS = browserName.localizedCaseInsensitiveContains("Safari") ? "do JavaScript js in t" : "execute t javascript js"
     let scriptText = """
     tell application "\(browserName)"
         set js to "\(escapedJS)"
@@ -613,7 +729,7 @@ func scanBrowserGoogleMeet(browserName: String) {
                     set u to URL of t
                     if u starts with "https://meet.google.com/" or u starts with "https://app.slack.com/" or u contains "zoom.us/wc/" then
                         try
-                            set snapshots to snapshots & (execute t javascript js) & linefeed
+                            set snapshots to snapshots & (\(runJS)) & linefeed
                         on error number n
                             set snapshots to snapshots & "ERR:" & n & linefeed
                         end try
@@ -643,23 +759,11 @@ func scanBrowserGoogleMeet(browserName: String) {
     if let title = parsed["meeting_title"] as? String, let cleanTitle = extractMeetingTitle(from: title, appName: browserName) {
         emitMeetingTitleOnce(cleanTitle)
     }
-    let ownName = ProcessInfo.processInfo.environment["CORA_SELF_NAME"] ?? ""
-    func resolveName(_ raw: String) -> String {
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return value.lowercased() == "you" && !ownName.isEmpty ? ownName : value
+    for raw in parsed["participants"] as? [String] ?? [] {
+        if let person = tilePerson(raw) { reading.add(person.name, isSelf: person.isSelf, speaking: false) }
     }
-    if let parts = parsed["participants"] as? [String] {
-        for p in parts {
-            let clean = resolveName(p)
-            if isValidPersonName(clean) && !knownParticipants.contains(clean) {
-                knownParticipants.insert(clean)
-                saveParticipantsIfChanged()
-            }
-        }
-    }
-    if let speaking = parsed["speaking_names"] as? [String], speaking.count == 1 {
-        let name = resolveName(speaking[0])
-        if isValidPersonName(name) { updateSpeaker(name, from: "Browser meeting") }
+    for raw in parsed["speaking_names"] as? [String] ?? [] {
+        if let person = tilePerson(raw) { reading.add(person.name, isSelf: person.isSelf, speaking: true) }
     }
 }
 }
@@ -725,11 +829,27 @@ func findSlackHuddleRoot(_ element: AXUIElement, depth: Int = 0) -> AXUIElement?
     return nil
 }
 
+let browserApps = ["Brave Browser", "Google Chrome", "Arc", "Safari", "Microsoft Edge", "Firefox"]
+let callApps = ["zoom.us", "Microsoft Teams", "Slack", "Webex"]
+
+/// Whether a window can hold a call. Tiles are matched by their own markup, so
+/// this only spares walking windows that cannot: a call page's title is often
+/// just the meeting's name in Teams, which is why Teams windows all qualify.
+func mayHoldCall(app: String, title: String) -> Bool {
+    let t = title.lowercased()
+    if browserApps.contains(where: { app.caseInsensitiveCompare($0) == .orderedSame }) {
+        return ["meet", "huddle", "slack", "teams", "zoom", "webex"].contains { t.contains($0) }
+    }
+    if app.localizedCaseInsensitiveContains("zoom") { return t.contains("meeting") || t.contains("webinar") }
+    return true
+}
+
+var ownNameSeen: String? = nil
+
 func scanMeetingApps() {
-    let targetAppNames = ["Brave Browser", "Google Chrome", "Arc", "Safari", "Microsoft Edge", "zoom.us", "Microsoft Teams", "Slack"]
     let running = NSWorkspace.shared.runningApplications.filter {
         guard let name = $0.localizedName else { return false }
-        return targetAppNames.contains(where: { name.localizedCaseInsensitiveCompare($0) == .orderedSame })
+        return (browserApps + callApps).contains { name.caseInsensitiveCompare($0) == .orderedSame }
     }
 
     let now = elapsedSeconds()
@@ -739,16 +859,16 @@ func scanMeetingApps() {
         print("[AX-DUMP] --- scan at \(formatTimestamp(now)): \(running.count) candidate app(s): \(running.compactMap { $0.localizedName }) ---")
     }
 
+    var reading = TileReading()
+    var source = ""
     for app in running {
         let appName = app.localizedName ?? "App"
+        let isBrowser = browserApps.contains { appName.caseInsensitiveCompare($0) == .orderedSame }
+        var found = TileReading()
+        if isBrowser && appName != "Firefox" { scanBrowserGoogleMeet(browserName: appName, into: &found) }
 
-        if appName.localizedCaseInsensitiveContains("Brave") ||
-           appName.localizedCaseInsensitiveContains("Chrome") ||
-           appName.localizedCaseInsensitiveContains("Arc") ||
-           appName.localizedCaseInsensitiveContains("Edge") {
-            scanBrowserGoogleMeet(browserName: appName)
-        }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, 0.5)
         AXUIElementSetAttributeValue(axApp, "AXEnhancedUserInterface" as CFString, true as CFTypeRef)
         AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, true as CFTypeRef)
 
@@ -757,58 +877,46 @@ func scanMeetingApps() {
         if dumpingThisPass && windowsResult != .success {
             print("[AX-DUMP] \(appName): could not read windows (AXError \(windowsResult.rawValue)) — likely missing/blocked Accessibility permission for this specific app")
         }
-        if windowsResult == .success, let windows = windowsVal as? [AXUIElement] {
+        for win in windowsVal as? [AXUIElement] ?? [] {
+            var titleVal: AnyObject?
+            AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleVal)
+            let title = (titleVal as? String) ?? ""
+            guard mayHoldCall(app: appName, title: title) else {
+                if dumpingThisPass { print("[AX-DUMP] \(appName): a window skipped, its title names no call") }
+                continue
+            }
+            var copier = TreeCopier(deadline: Date().addingTimeInterval(1.5))
+            let tree = copier.copy(win)
+            let tiles = readTiles(tree, labels: labelTrust(app: appName, title: title))
             if dumpingThisPass {
-                let titles: [String] = windows.map { win -> String in
-                    var t: AnyObject?
-                    AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &t)
-                    return (t as? String) ?? "(no title)"
-                }
-                print("[AX-DUMP] \(appName): \(windows.count) window(s): \(titles)")
+                print("[AX-DUMP] \(appName): \(8000 - copier.nodesLeft) nodes\(copier.truncated ? " (cut short)" : ""), \(tiles.people.count) people, \(tiles.speaking.count) speaking")
             }
-            for win in windows {
-                var titleVal: AnyObject?
-                AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleVal)
-                let title = (titleVal as? String) ?? ""
-
-                let isBrowser = appName.localizedCaseInsensitiveContains("Brave") ||
-                                appName.localizedCaseInsensitiveContains("Chrome") ||
-                                appName.localizedCaseInsensitiveContains("Arc") ||
-                                appName.localizedCaseInsensitiveContains("Edge") ||
-                                appName.localizedCaseInsensitiveContains("Safari")
-
-                let slack = appName == "Slack" || (isBrowser && (title.localizedCaseInsensitiveContains("Slack") || title.localizedCaseInsensitiveContains("Huddle")))
-                if slack {
-                    if let huddle = findSlackHuddleRoot(win),
-                       let speaker = traverseElement(huddle, appName: appName, dumping: dumpingThisPass) {
-                        updateSpeaker(speaker, from: appName)
-                    }
-                    if dumpingThisPass { print("[AX-DUMP] Slack huddle capture: inspected active huddle containers in \(appName)") }
-                    continue
-                }
-                let isMeetingWindow: Bool
-                if isBrowser {
-                    isMeetingWindow = title.localizedCaseInsensitiveContains("Meet")
-                } else if appName.localizedCaseInsensitiveContains("zoom") {
-                    isMeetingWindow = title.localizedCaseInsensitiveContains("Meeting")
-                } else {
-                    isMeetingWindow = title.localizedCaseInsensitiveContains("Huddle") || title.localizedCaseInsensitiveContains("Call")
-                }
-
-                if isMeetingWindow {
-                    if let cleanTitle = extractMeetingTitle(from: title, appName: appName) {
-                        emitMeetingTitleOnce(cleanTitle)
-                    }
-                    if let speaker = traverseElement(win, depth: 0, appName: appName, dumping: dumpingThisPass) {
-                        updateSpeaker(speaker, from: appName)
-                        return
-                    }
-                } else if dumpingThisPass {
-                    print("[AX-DUMP] \(appName): window \"\(title)\" skipped — didn't match the meeting-window title filter")
-                }
-            }
+            guard !tiles.people.isEmpty || tiles.selfSpeaking else { continue }
+            if dumpingThisPass { dumpTree(tree, labels: appName == "zoom.us") }
+            if let cleanTitle = extractMeetingTitle(from: title, appName: appName) { emitMeetingTitleOnce(cleanTitle) }
+            for (name, isSelf) in tiles.people { found.add(name, isSelf: isSelf, speaking: tiles.speaking.contains(name)) }
+            found.selfSpeaking = found.selfSpeaking || tiles.selfSpeaking
+        }
+        // One call at a time: the first app that shows people is the call.
+        if !found.people.isEmpty || found.selfSpeaking {
+            reading = found
+            source = isBrowser ? "Browser meeting" : appName
+            break
         }
     }
+
+    // The user goes by one name whatever the app calls them ("You", "Asha (me)").
+    let configured = ProcessInfo.processInfo.environment["CORA_SELF_NAME"] ?? ""
+    if ownNameSeen == nil { ownNameSeen = reading.people.first { $0.value && $0.key != "You" }?.key }
+    let ownName = !configured.isEmpty ? configured : (ownNameSeen ?? "You")
+    var speaking: [String: Bool] = [:]
+    for (name, isSelf) in reading.people {
+        let shown = isSelf ? ownName : name
+        if shown != "You", knownParticipants.insert(shown).inserted { saveParticipantsIfChanged() }
+        if reading.speaking.contains(name) { speaking[shown] = isSelf }
+    }
+    if reading.selfSpeaking { speaking[ownName] = true }
+    updateSpeakers(speaking, from: source)
 }
 
 // One-shot liveness probe (`speaker-watch --probe`): the same Accessibility
@@ -871,11 +979,41 @@ if CommandLine.arguments.contains("--self-test") {
     precondition(!isZoomMeetingWindowTitle("Schedule Meeting"))
     precondition(!isZoomMeetingWindowTitle("Meeting Chat"))
     precondition(!isZoomMeetingWindowTitle("Zoom Workplace"))
+    precondition(isValidPersonName("Jane Abbott"))
+    precondition(!isValidPersonName("Meeting Bot"))
+    precondition(tilePerson("Jane Doe (Host, me)")! == ("Jane Doe", true))
+    precondition(tilePerson("Jane Doe (she/her) (Guest)")! == ("Jane Doe", false))
+    var turns = SpeakerTracker()
+    precondition(turns.update(["Asha": false], app: "x", at: 1) == ["Asha"])
+    precondition(turns.update(["Asha": false, "Ravi": false], app: "x", at: 1.5) == ["Ravi"])
+    precondition(turns.update([:], app: "x", at: 2) == [])            // a blink
+    precondition(turns.update(["Ravi": false], app: "x", at: 2.5) == [])
+    _ = turns.update([:], app: "x", at: 9)                            // long silence ends both
+    turns.finish(at: 20)
+    precondition(turns.events.map { [$0.start_sec, $0.end_sec] } == [[1, 2], [1.5, 3]])
+    let moved = onAudioClock(SpeakerEvent(start_sec: 5, end_sec: 8, speaker_name: "Asha", source_app: "x"), offset: 1.4)!
+    precondition(abs(moved.start_sec - 3.6) < 0.001 && abs(moved.end_sec - 6.6) < 0.001)
+    precondition(labelTrust(app: "Slack", title: "general (Channel) - Acme - Slack") == .none)
+    precondition(labelTrust(app: "zoom.us", title: "Zoom Meeting") == .all)
+    precondition(mayHoldCall(app: "Microsoft Teams", title: "Weekly sync | Microsoft Teams"))
+    precondition(!mayHoldCall(app: "Safari", title: "News"))
     print("Speaker watcher parser checks passed")
     exit(0)
 }
 
 if CommandLine.arguments.contains("--probe") { runProbe() }
+
+// `--parse-tree <file.json>`: the tile rules on a saved tree, for tests.
+if let i = CommandLine.arguments.firstIndex(of: "--parse-tree"), i + 1 < CommandLine.arguments.count {
+    guard let data = FileManager.default.contents(atPath: CommandLine.arguments[i + 1]),
+          let tree = try? JSONDecoder().decode(TileNode.self, from: data) else { exit(2) }
+    let trust = CommandLine.arguments.count > i + 2 ? LabelTrust(rawValue: CommandLine.arguments[i + 2]) : nil
+    let r = readTiles(tree, labels: trust ?? .all)
+    let out: [String: Any] = ["people": r.people.keys.sorted(), "self": r.people.filter { $0.value }.keys.sorted(),
+                              "speaking": r.speaking.sorted(), "selfSpeaking": r.selfSpeaking]
+    print(String(data: try! JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]), encoding: .utf8)!)
+    exit(0)
+}
 
 // Main execution
 let args = CommandLine.arguments
@@ -894,7 +1032,15 @@ if let pOut = participantsFile {
 print("Listening for meeting speaker UI changes... (Press Ctrl+C to stop)")
 fflush(stdout)
 
-let timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { _ in
+DispatchQueue.global(qos: .utility).async {
+    while let line = readLine() {
+        let parts = line.split(separator: " ")
+        guard parts.count == 2, parts[0] == "ANCHOR", let epoch = Double(parts[1]) else { continue }
+        DispatchQueue.main.async { if audioAnchor == nil { audioAnchor = Date(timeIntervalSince1970: epoch) } }
+    }
+}
+
+let timer = Timer.scheduledTimer(withTimeInterval: SpeakerTracker.scanInterval, repeats: true) { _ in
     scanMeetingApps()
 }
 RunLoop.current.add(timer, forMode: .default)

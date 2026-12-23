@@ -18,7 +18,7 @@ from .common import _parse_ts, _write_progress, format_ts
 from .config import resolve_whisper_model
 from .llm import UNTRUSTED, _last_llm_stats
 from .notes import _markdown_bullets
-from .speakers import write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_accessibility_timeline, load_ax_participants, match_speaker_from_timeline, resolve_other_participant_name
+from .speakers import write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_accessibility_timeline, load_ax_participants, attribute_speaker, resolve_other_participant_name
 from .transcriber import transcriber
 from . import romanize
 from .context import build_context
@@ -259,21 +259,14 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         if not text or text in {"!", ".", "?", "...", ",", "-", "!!", "!!!"} or re.fullmatch(r"[!?. ,\-_]+", text):
             continue
 
-        # Real name from Accessibility — Zoom appends ", active speaker" to
-        # a video tile's AXDescription while that person is talking (needs
-        # AXEnhancedUserInterface set on the app; verified live in
-        # SpeakerWatcher.swift). Falls back to comparing the mic vs.
-        # system-audio tracks (You / Participant — or the other person's
-        # real name, from the Accessibility-derived roster, when there's
-        # exactly one of them) for whatever moments AX doesn't catch, and
-        # only then to a single speaker rather than guessing (a round-
-        # robin-by-segment fallback used to mislabel a single voice as
-        # multiple people any time Whisper split on a pause).
+        # Two witnesses: the tracks (you / someone else) and the call app's
+        # tiles (who). With neither, a single speaker rather than a guess: a
+        # round-robin fallback used to split one voice into several people.
         track_guess = guess_speaker_from_tracks(audio_file, start_sec, end_sec)
-        if track_guess == "Participant" and other_participant_name:
-            track_guess = other_participant_name
-        self_default = db.get_setting("pending_self_name") or "You"
-        spk_name = match_speaker_from_timeline(start_sec, end_sec, ax_timeline) or track_guess or self_default
+        spk_name, spk_source = attribute_speaker(start_sec, end_sec, ax_timeline, track_guess, other_participant_name)
+        spk_name = spk_name or db.get_setting("pending_self_name") or "You"
+        if spk_source:
+            marks["speaker_source"] = spk_source
 
         assigned_speakers.add(spk_name)
         aligned_segments.append({

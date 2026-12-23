@@ -39,6 +39,9 @@ def _load_continuation_segments(folder: Path) -> tuple[list[dict[str, Any]], flo
     return parent_segments, offset
 
 
+STUCK_MARK_SECONDS = 180.0
+
+
 def load_accessibility_timeline(folder: Path) -> list[dict[str, Any]]:
     """Load real speaker turns captured via AXUIElement watcher during meeting."""
     path = folder / "speakers_timeline.json"
@@ -46,7 +49,9 @@ def load_accessibility_timeline(folder: Path) -> list[dict[str, Any]]:
         return []
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
+        turns = [t for t in data if isinstance(t, dict)] if isinstance(data, list) else []
+        # A mark that never blinks for minutes is a broken marker, not speech.
+        return [t for t in turns if t.get("end_sec", 0.0) - t.get("start_sec", 0.0) <= STUCK_MARK_SECONDS]
     except Exception:
         return []
 
@@ -108,28 +113,43 @@ def _guess_remote_speakers(folder: Path, segments: list[dict[str, Any]], roster:
         print(f"[Local Pipeline] Speaker naming skipped: {exc}", flush=True)
 
 
-def match_speaker_from_timeline(start_sec: float, end_sec: float, timeline: list[dict[str, Any]]) -> Optional[str]:
-    """Find the active speaker from Accessibility timeline overlapping this interval."""
-    best_speaker = None
-    max_overlap = 0.0
+def attribute_speaker(start_sec: float, end_sec: float, timeline: list[dict[str, Any]], track_guess: Optional[str],
+                      other_name: Optional[str] = None) -> tuple[Optional[str], Optional[str]]:
+    """(speaker, source) for one segment, from two witnesses: the mic/call
+    tracks say *you* or *someone else*, the call app's tiles say who. Source is
+    "tiles" when the tiles decided, None when only the tracks did.
 
-    for item in timeline:
-        t_start = item.get("start_sec", 0.0)
-        t_end = item.get("end_sec", 0.0)
-        name = item.get("speaker_name")
-        if not name:
+    - Tracks say someone else: the other person whose tile was lit most. Two
+      people lit about equally long is not an answer, so it stays "Participant"
+      (or the only other person's name).
+    - Tracks say you: you, unless someone else's tile was lit for most of the
+      segment and yours never was. That is the call playing through the
+      speakers into the mic.
+    - Tracks silent: whoever's tile was lit."""
+    self_name = _self_name()
+    lit: dict[str, float] = {}
+    for turn in timeline:
+        name = turn.get("speaker_name")
+        overlap = min(end_sec, turn.get("end_sec", 0.0)) - max(start_sec, turn.get("start_sec", 0.0))
+        if not name or overlap <= 0:
             continue
+        key = "You" if turn.get("is_self") or same_person_name(name, self_name) else name
+        lit[key] = lit.get(key, 0.0) + overlap
+    duration = max(end_sec - start_sec, 0.01)
+    enough = min(0.8, duration * 0.25)
+    you = lit.pop("You", 0.0)
+    ranked = sorted(lit.items(), key=lambda kv: -kv[1])
+    other, longest = ranked[0] if ranked else (None, 0.0)
+    runner_up = ranked[1][1] if len(ranked) > 1 else 0.0
+    clear = other is not None and longest >= enough and runner_up < 0.7 * longest
 
-        overlap = max(0.0, min(end_sec, t_end) - max(start_sec, t_start))
-        if overlap > max_overlap:
-            max_overlap = overlap
-            best_speaker = name
-
-    # Require at least 25% overlap or 0.8s
-    duration = end_sec - start_sec
-    if max_overlap >= min(0.8, duration * 0.25):
-        return best_speaker
-    return None
+    if track_guess == "You":
+        return (other, "tiles") if clear and you == 0 and longest >= 0.6 * duration else ("You", None)
+    if track_guess is None and you >= enough and you > longest:
+        return "You", "tiles"
+    if clear:
+        return other, "tiles"
+    return (other_name or track_guess, None) if track_guess else (None, None)
 
 
 def guess_speaker_from_tracks(audio_path: Path, start_sec: float, end_sec: float, margin_db: float = 0.5) -> Optional[str]:

@@ -140,14 +140,29 @@ function createCaptureHelperFactory(bins, dirs, { exitTimeoutMs = EXIT_TIMEOUT_M
       handle.emit('event', { type: 'error', message: err.message });
       if (!capture.pid) emitExit(-1, null);
     });
-    readline.createInterface({ input: capture.stdout }).on('line', (line) => emitLine(line, 'capture'));
+    let speaker = null;
+    let anchor = null;
+    // dual-capture prints this at the audio file's 0:00. speaker-watch started
+    // earlier, on its own clock, so it is told when that was.
+    const sendAnchor = () => {
+      if (!anchor || !speaker || !speaker.stdin || speaker.stdin.destroyed) return;
+      speaker.stdin.write(`ANCHOR ${anchor}\n`);
+    };
+    readline.createInterface({ input: capture.stdout }).on('line', (line) => {
+      if (!anchor && line.startsWith('Session timeline anchored')) {
+        anchor = Date.now() / 1000;
+        sendAnchor();
+      }
+      emitLine(line, 'capture');
+    });
     capture.once('exit', (code, signal) => emitExit(code, signal));
 
-    let speaker = null;
     if (bins.speakerWatchBin && fs.existsSync(bins.speakerWatchBin)) {
       speaker = spawn(bins.speakerWatchBin, [speakersOut], {
         env: { ...process.env, DEBUG: '1', CORA_SELF_NAME: selfName || '' },
       });
+      speaker.stdin.on('error', () => {}); // it may exit first; its timeline is then unshifted
+      sendAnchor();
       speaker.on('error', (err) => console.error('[Cora AX] speaker-watch failed to start:', err.message));
       readline.createInterface({ input: speaker.stdout }).on('line', (line) => emitLine(line, 'speaker'));
       speaker.stderr.on('data', (d) => { if (log) log.write(d); });
