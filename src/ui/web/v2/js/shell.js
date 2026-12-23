@@ -22,7 +22,7 @@ function setCrumb(parts){
     const last = i === parts.length - 1;
     const label = esc(p.label);
     if(last) return `<b>${label}</b>`;
-    return `${p.go ? `<button type="button" data-go="${esc(p.go)}"${p.params ? ` data-go-params='${esc(JSON.stringify(p.params))}'` : ''}>${label}</button>` : `<span>${label}</span>`}<span aria-hidden="true">/</span>`;
+    return `${p.go ? `<button type="button" data-go="${esc(p.go)}"${p.params ? ` data-go-params='${esc(JSON.stringify(p.params))}'` : ''}>${label}</button>` : `<span>${label}</span>`}<span class="sep" aria-hidden="true">/</span>`;
   }).join('');
 }
 
@@ -161,10 +161,9 @@ addEventListener('click', event => {
   if(sw){ switchShell(sw.dataset.switchShell).catch(error => toast(error.message, true)); }
 });
 
-// Avatar initials and a stable hue per name.
+// Avatar initials, in the speaker's voice color (voices.js).
 function initials(name){ return String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('') || '?'; }
 function avatar(name){
-  let h = 0; for(const c of String(name || '')) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return `<span class="av" style="background:hsl(${h} 45% 52%)" aria-hidden="true">${esc(initials(name))}</span>`;
+  return `<span class="av" style="--v:${voiceColor(name)}" aria-hidden="true">${esc(initials(name))}</span>`;
 }
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;

@@ -49,31 +49,31 @@ function actionItemRow(item){
   const hover = surfacesOf(mt.rows, 'action_item.hover', item.id).map(c => drawAction(c, 'ib')).join('');
   return `<div class="row${item.done ? ' done' : ''}${sel ? ' sel' : ''}" data-item="${esc(item.id)}">
     <button type="button" class="sq" role="checkbox" aria-checked="${sel}" aria-label="Select" data-select-item="${esc(item.id)}"></button>
-    <button type="button" class="ck" role="checkbox" aria-checked="${!!item.done}" aria-label="${item.done ? 'Mark not done' : 'Mark done'}" data-tick="${esc(item.id)}">${item.done ? '✓' : ''}</button>
+    <button type="button" class="ck" role="checkbox" aria-checked="${!!item.done}" aria-label="${item.done ? 'Mark not done' : 'Mark done'}" data-tick="${esc(item.id)}">${item.done ? glyph('check') : ''}</button>
     <div class="rbody"><div class="rt" contenteditable="true" role="textbox" aria-label="Action item" data-edit-item="${esc(item.id)}">${esc(item.text)}</div>
       <div class="rmeta">${meta ? `<span>${esc(meta)}</span>` : ''}<span class="chips">${drawChips(mt.rows, item.id)}</span></div></div>
-    <div class="ract">${hover}<button type="button" class="ib" data-delete-item="${esc(item.id)}" aria-label="Delete Action item" title="Delete">×</button></div></div>`;
+    <div class="ract">${hover}<button type="button" class="ib" data-delete-item="${esc(item.id)}" aria-label="Delete Action item" title="Delete">${glyph('close')}</button></div></div>`;
 }
 
 function checklist(){
   return `<div class="rows${mt.selected.size ? ' anysel' : ''}" id="checklist" role="list" aria-label="Action items">${mt.items.map(actionItemRow).join('')}</div>
-    <div class="add-row"><span aria-hidden="true">+</span><input id="addItem" placeholder="Add an Action item" aria-label="Add an Action item"></div>`;
+    <div class="add-row">${glyph('plus')}<input id="addItem" placeholder="Add an action item" aria-label="Add an Action item"></div>`;
 }
 
 function footerRow(){
   const rows = surfacesOf(mt.rows, 'recording.footer');
   const open = mt.proposals.filter(p => p.state === 'pending' || p.state === 'failed');
   if(!rows.length || !open.length) return '';
-  return `<div class="foot" id="suggestionRow"><span class="spark" aria-hidden="true">✦</span><span>${rows.map(c => esc(c.label)).join(' · ')}</span><span class="grow"></span>
+  return `<div class="foot" id="suggestionRow"><span class="spark" aria-hidden="true">${glyph('suggested')}</span><span>${rows.map(c => esc(c.label)).join(' · ')}</span><span class="grow"></span>
     <button type="button" class="btn" data-review-all>Review all</button></div>`;
 }
 
 function feedbackWidget(r){
   if(PENDING.has(r.analysis_stage)) return '';
-  return `<div class="block feedback" id="feedback"><div class="bt">How were these notes?</div>
+  return `<div class="feedback" id="feedback"><span class="muted">How was this?</span>
     <div class="seg" role="group" aria-label="What you are rating">${[['recording', 'Recording'], ['notes', 'Notes'], ['overall', 'Overall']].map(([v, l]) => `<button type="button" data-fb-target="${v}" aria-pressed="${v === 'notes'}" class="${v === 'notes' ? 'on' : ''}">${l}</button>`).join('')}</div>
-    <button type="button" class="btn sm" data-fb-rating="up" aria-pressed="false" aria-label="Thumbs up">👍</button>
-    <button type="button" class="btn sm" data-fb-rating="down" aria-pressed="false" aria-label="Thumbs down">👎</button>
+    <button type="button" class="ib" data-fb-rating="up" aria-pressed="false" aria-label="Thumbs up">${glyph('up')}</button>
+    <button type="button" class="ib" data-fb-rating="down" aria-pressed="false" aria-label="Thumbs down">${glyph('down')}</button>
     <div id="fbDetails" hidden><div class="rec-actions" style="margin:8px 0">${[['missed_items', 'Missed items'], ['wrong_items', 'Wrong items'], ['wrong_speakers', 'Wrong speakers'], ['too_long', 'Too long'], ['other', 'Other']].map(([v, l]) => `<button type="button" class="chip" data-fb-reason="${v}" aria-pressed="false">${l}</button>`).join('')}</div>
       <textarea class="inp" id="fbComment" maxlength="500" rows="2" placeholder="Optional comment for the Cora team (please don't include customer names)"></textarea>
       <div class="pf-row"><button type="button" class="btn pri sm" data-fb-send>Send</button></div></div></div>`;
@@ -102,7 +102,7 @@ function notices(r){
 // meeting is transcribed (again), so they live behind ⋯ › Improve transcript
 // spelling, not in the header.
 function keyPhrasesBody(r){
-  const tags = (r.key_phrases || []).map(p => `<span class="tag">${esc(p.term)}<button type="button" class="ib" style="width:16px;height:16px" data-remove-phrase="${esc(p.term)}" aria-label="Remove ${esc(p.term)}">×</button></span>`).join('');
+  const tags = (r.key_phrases || []).map(p => `<span class="tag">${esc(p.term)}<button type="button" class="ib" style="width:16px;height:16px" data-remove-phrase="${esc(p.term)}" aria-label="Remove ${esc(p.term)}">${glyph('close')}</button></span>`).join('');
   return `<p class="muted">Names, product terms and jargon Cora should spell right when this meeting is transcribed. They apply the next time it is processed or re-summarized; for every meeting, use Memory.</p>
     <div class="tags" id="keyPhrases">${tags || '<span class="muted">None yet.</span>'}</div>
     <input class="inp" id="addPhrase" placeholder="Add a term and press Enter" aria-label="Add a key phrase">`;
@@ -111,7 +111,7 @@ function openKeyPhrases(){
   const panel = $('#confirmPanel');
   confirmState.queue = [];
   panel.dataset.key = 'key-phrases';
-  panel.innerHTML = `<div class="ph"><span>Transcript spelling</span><span class="grow"></span><button type="button" class="ib" data-close-panel aria-label="Close">×</button></div>
+  panel.innerHTML = `<div class="ph"><span>Transcript spelling</span><span class="grow"></span><button type="button" class="ib" data-close-panel aria-label="Close">${glyph('close')}</button></div>
     <div class="pb"><h3 id="confirmTitle">Improve transcript spelling</h3><div id="keyPhrasesBody">${keyPhrasesBody(mt.record)}</div></div>`;
   if(panel.hidden){ panel.hidden = false; pushOverlay(closeConfirmPanel); }
   $('#addPhrase')?.focus();
@@ -159,7 +159,7 @@ function notesTab(r){
 // live or once you have written something; otherwise one quiet button.
 function myNotes(r){
   const own = r.notes || '';
-  if(!own && !mt.writing && !PENDING.has(r.analysis_stage)) return '<button type="button" class="btn q sm mynotes-add" data-write-notes>+ Add your own notes</button>';
+  if(!own && !mt.writing && !PENDING.has(r.analysis_stage)) return '<button type="button" class="btn q sm mynotes-add" data-write-notes>' + glyph('plus') + 'Add your own notes</button>';
   return `<section class="mynotes" aria-label="Your notes"><div class="mynotes-h"><span>Your notes</span><span class="muted" id="notepadStatus" aria-live="polite"></span></div>
     <label class="sr-only" for="notepadText">Your notes</label><textarea id="notepadText" rows="${Math.min(14, Math.max(3, own.split('\n').length + 1))}" placeholder="Type here during the call or after. Cora never overwrites these.">${esc(own)}</textarea></section>`;
 }
@@ -182,7 +182,7 @@ function participantsTab(r){
     <select class="inp" style="width:auto" data-participant-map aria-label="Link to a person"><option value="">Not linked</option>
       ${people.map(x => `<option value="${esc(x.id)}"${x.id === p.person_id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}
       <option value="__create__">Add “${esc(p.display_name)}” to People…</option></select>
-    <button type="button" class="ib" data-participant-hide aria-label="Remove ${esc(p.display_name)} from the list">×</button></div>`).join('');
+    <button type="button" class="ib" data-participant-hide aria-label="Remove ${esc(p.display_name)} from the list">${glyph('close')}</button></div>`).join('');
 }
 
 function timelineTab(r){
@@ -215,12 +215,12 @@ function drawTabs(){
 }
 
 function propertyRows(r){
-  const people = r.participant_names || [];
+  const people = (r.participant_names || []).length ? r.participant_names : voiceLanes(r).map(l => l.name).filter(n => !/^(participant|unknown|speaker)\b/i.test(n));
   const folderOptions = `<option value="">No folder</option>${store.folders.map(f => `<option value="${esc(f.id)}"${f.id === r.folder_id ? ' selected' : ''}>${esc(f.name)}</option>`).join('')}`;
   const extra = surfacesOf(mt.rows, 'recording.property').map(c => `<span class="k">${surfaceMark(c)} ${esc(c.label)}</span><span class="v">${c.url ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.detail || 'Open')} ↗</a>` : esc(c.detail || '')}</span>`).join('');
   return `<div class="props" id="props">
     <span class="k">When</span><span class="v">${esc(fmtDate(r.recorded_at))}${r.duration_seconds ? ` · ${esc(fmtDuration(r.duration_seconds))}` : ''}</span>
-    <span class="k">People</span><span class="v">${people.length ? people.map(n => `<span class="tag">${avatar(n)} ${esc(n)}</span>`).join('') : '<span class="muted">No one identified yet</span> <button type="button" class="btn q sm" data-tab-go="participants">Participants</button>'}</span>
+    <span class="k">People</span><span class="v">${people.length ? people.map(n => `<span class="tag">${avatar(n)} ${esc(n)}</span>`).join('') : '<span class="muted">No one identified yet</span> <button type="button" class="linkish" data-tab-go="participants">Add names</button>'}</span>
     <span class="k">Folder</span><span class="v"><select class="inp" style="width:auto" id="meetingFolder" aria-label="Folder">${folderOptions}</select></span>
     ${versionRow(r)}
     ${r.analysis_stage !== 'ready' ? `<span class="k">Status</span><span class="v"><span class="status ${esc(r.analysis_stage)}">${esc(stageLabel(r.analysis_stage))}</span></span>` : ''}
@@ -229,21 +229,23 @@ function propertyRows(r){
 
 function liveBar(r){
   if(!(r.analysis_stage === 'recording' || r.analysis_stage === 'paused')) return '';
-  return `<div class="block rec-actions" id="liveBar"><span class="status recording">${r.analysis_stage === 'recording' ? '● Recording' : '⏸ Paused'}</span>
+  return `<div class="block rec-actions" id="liveBar"><span class="status recording">${r.analysis_stage === 'recording' ? '<i class="rec-dot"></i>Recording' : 'Paused'}</span>
     ${r.analysis_stage === 'recording' ? '<button type="button" class="btn sm" data-rec="pause">Pause</button>' : '<button type="button" class="btn sm" data-rec="resume">Resume</button>'}
     <button type="button" class="btn sm danger" data-rec="stop">Stop</button><button type="button" class="btn sm" data-snap>Snap slide</button></div>`;
 }
 
 function drawMeeting(){
   const r = mt.record; const host = $('#page'); if(!r || !host) return;
+  assignVoices(r);
   setCrumb([{ label: 'Home', go: 'home', params: { folder: '' } }, ...(r.folder_id && folderName(r.folder_id) ? [{ label: folderName(r.folder_id), go: 'home', params: { folder: r.folder_id } }] : []), { label: r.title || 'Untitled meeting' }]);
   $('#topActions').innerHTML = (PENDING.has(r.analysis_stage) ? '' : '<button type="button" class="btn sm" data-open-menu="export" aria-haspopup="menu">Export</button> ')
-    + '<button type="button" class="ib" id="meetingMenu" data-open-menu aria-haspopup="menu" aria-label="More actions" title="More actions">⋯</button>';
+    + '<button type="button" class="ib" id="meetingMenu" data-open-menu aria-haspopup="menu" aria-label="More actions" title="More actions">' + glyph('more') + '</button>';
   host.innerHTML = `<article class="doc">
     <h1 class="title" id="meetingTitle" contenteditable="true" role="textbox" aria-label="Meeting title" spellcheck="false">${esc(r.title || '')}</h1>
-    ${propertyRows(r)}${liveBar(r)}
-    <div class="seg tabs" id="tabs" role="tablist" aria-label="Meeting views"></div>
+    ${propertyRows(r)}${liveBar(r)}<div id="voices"></div>
+    <div class="tabs" id="tabs" role="tablist" aria-label="Meeting views"></div>
     <div id="tabBody" role="tabpanel"></div></article>`;
+  $('#voices').innerHTML = voiceRibbon(r);
   drawTabs();
   drawTab();
 }
@@ -322,7 +324,7 @@ function drawSelectionBar(){
   const n = shell.page === 'meeting' ? mt.selected.size : 0;
   if(!n){ bar.hidden = true; bar.innerHTML = ''; return; }
   const plugin = surfacesOf(mt.rows, 'selection.action').map(c => `<button type="button" ${actionAttrs(c)}>${esc(c.label)}</button>`).join('');
-  bar.innerHTML = `<span class="n">${n} selected</span><button type="button" data-bulk="done">Mark done</button><button type="button" data-bulk="copy">Copy</button>${plugin}<button type="button" data-bulk="clear" aria-label="Clear selection">×</button>`;
+  bar.innerHTML = `<span class="n">${n} selected</span><button type="button" data-bulk="done">Mark done</button><button type="button" data-bulk="copy">Copy</button>${plugin}<button type="button" data-bulk="clear" aria-label="Clear selection">${glyph('close')}</button>`;
   bar.hidden = false;
   $('#checklist')?.classList.toggle('anysel', true);
 }
@@ -386,7 +388,7 @@ async function openReprocess(){
   const panel = $('#confirmPanel');
   confirmState.queue = [];
   panel.dataset.key = 'reprocess';
-  panel.innerHTML = `<div class="ph"><span>Re-summarize</span><span class="grow"></span><button type="button" class="ib" data-close-panel aria-label="Close">×</button></div>
+  panel.innerHTML = `<div class="ph"><span>Re-summarize</span><span class="grow"></span><button type="button" class="ib" data-close-panel aria-label="Close">${glyph('close')}</button></div>
     <div class="pb"><h3 id="confirmTitle">Re-summarize this meeting</h3><p class="muted">Pick a template and engines for this run. Your defaults stay unchanged. The current transcript and notes are archived to versions first.</p><div class="proc" id="reprocessControls"><p class="loading">Loading…</p></div></div>
     <div class="pf"><span class="grow"></span><button type="button" class="btn pri" data-run-reprocess>Run</button></div>`;
   if(panel.hidden){ panel.hidden = false; pushOverlay(closeConfirmPanel); }

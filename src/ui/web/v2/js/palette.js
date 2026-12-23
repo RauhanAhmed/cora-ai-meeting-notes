@@ -26,8 +26,6 @@ addPaletteProvider(query => {
     { group: 'Go to', label: 'People', run: () => go('people') },
     { group: 'Go to', label: 'Memory', run: () => go('memory') },
     { group: 'Go to', label: 'Settings', hint: '⌘,', run: () => go('settings') },
-    { group: 'Cora', label: 'Request a feature on GitHub', hint: 'Browser', run: () => { trackAction('request_feature'); window.open(GITHUB_LINKS.feature, '_blank', 'noopener'); } },
-    { group: 'Cora', label: 'Star Cora on GitHub', hint: 'Browser', run: () => { trackAction('open_github'); window.open(GITHUB_LINKS.star, '_blank', 'noopener'); } },
     ...surfacesOf(store.appSurfaces, 'app.nav').map(c => ({ group: 'Go to', label: c.label, run: () => go('page', { plugin: c.plugin_id, page: c.id }) })),
     ...store.folders.map(f => ({ group: 'Folders', label: f.name, run: () => go('home', { folder: f.id }) })),
   ];
@@ -46,6 +44,10 @@ addPaletteProvider(query => {
   const q = query.trim().toLowerCase();
   const meetings = (q ? store.recordings.filter(r => (r.title || '').toLowerCase().includes(q)) : store.recordings).slice(0, q ? 12 : 6);
   items.push(...meetings.map(r => ({ group: q ? 'Meetings' : 'Recent meetings', label: r.title || 'Untitled meeting', hint: fmtDate(r.recorded_at), run: () => go('meeting', { id: r.id }) })));
+  items.push(
+    { group: 'Cora', label: 'Request a feature on GitHub', hint: 'Browser', run: () => { trackAction('request_feature'); window.open(GITHUB_LINKS.feature, '_blank', 'noopener'); } },
+    { group: 'Cora', label: 'Star Cora on GitHub', hint: 'Browser', run: () => { trackAction('open_github'); window.open(GITHUB_LINKS.star, '_blank', 'noopener'); } },
+  );
   if(q) items.push({ group: 'Search', label: `Search meetings for “${query.trim()}”`, run: () => go('home', { folder: '', q: query.trim() }), always: true });
   return items;
 });
@@ -53,7 +55,9 @@ addPaletteProvider(query => {
 function paletteItems(query){
   const q = query.trim().toLowerCase();
   const all = paletteProviders.flatMap(fn => { try{ return fn(query) || []; }catch(error){ console.error(error); return []; } });
-  return all.filter(it => it.always || it.group === 'Meetings' || !q || it.label.toLowerCase().includes(q) || it.group.toLowerCase().includes(q));
+  const rank = [...new Set(all.map(it => it.group))];
+  return all.filter(it => it.always || it.group === 'Meetings' || !q || it.label.toLowerCase().includes(q) || it.group.toLowerCase().includes(q))
+    .sort((a, b) => rank.indexOf(a.group) - rank.indexOf(b.group));
 }
 
 function drawPalette(){
@@ -82,7 +86,8 @@ function openPalette(){
   host.hidden = false;
   host.innerHTML = `<div class="palette" role="dialog" aria-modal="true" aria-label="Search and commands">
     <input id="paletteInput" type="text" role="combobox" aria-expanded="true" aria-controls="paletteResults" placeholder="Search meetings, pages and actions…" autocomplete="off">
-    <div class="results" id="paletteResults" role="listbox"></div></div>`;
+    <div class="results" id="paletteResults" role="listbox"></div>
+    <div class="keys" aria-hidden="true"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↩</kbd> open</span><span><kbd>esc</kbd> close</span></div></div>`;
   filterPalette('');
   pushOverlay(closePalette);
   $('#paletteInput').focus();

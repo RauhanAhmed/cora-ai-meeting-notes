@@ -212,7 +212,7 @@ def live_choices():
                if hinglish == 'model_missing' else '')
             + (' Cloud (Vertex): your call audio streams to Google Speech-to-Text (Chirp) on your Vertex project'
                ' for the whole call, badged "Live: Cloud"; better with mixed languages.' if 'cloud_vertex' in offered else '')
-            + ' The recording and the full transcript after stop are unaffected.')
+            + ' The recording and the final transcript stay the same.')
     return dict(offered=offered, note=note)
 
 

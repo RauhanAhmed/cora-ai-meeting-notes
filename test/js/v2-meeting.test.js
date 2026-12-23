@@ -119,7 +119,7 @@ test('selection bar: Mark done and Copy from Cora, plugin selection actions open
   await p.click('[data-select-item="a2"]');
   const bar = p.$('#selectionBar');
   assert.equal(bar.hidden, false);
-  assert.deepEqual(bar.querySelectorAll('button').map(text), ['Mark done', 'Copy', 'Send to chat', '×']);
+  assert.deepEqual(bar.querySelectorAll('button').map(text), ['Mark done', 'Copy', 'Send to chat', '']);
   assert.equal(text(bar.querySelector('.n')), '2 selected');
   await p.click('[data-surface-action="send"]');
   const post = p.posts().find((c) => c.url === '/api/surfaces/action');
@@ -140,7 +140,7 @@ test('confirm panel draws every Proposal kind, task.comment and page.create incl
     p.context.__p = { key: `k-${kind}`, kind, title: `A ${kind}`, body_md: 'Decision: ship it', target: { title: 'Pricing v2', url: 'https://example.invalid/t' }, fields: [], sends: 'exactly this' };
     p.run('closeConfirmPanel(); openConfirmPanel(__p)');
     assert.equal(text(p.$('[data-confirm-proposal]')), verb, kind);
-    assert.match(text(p.$('[data-sends]')), /🔒 exactly this/);
+    assert.match(text(p.$('[data-sends]')), /exactly this/);
     assert.match(text(p.$('[data-proposal-body]')), /Decision: ship it/);
     const hasTarget = !!p.$('[data-target-card]');
     assert.equal(hasTarget, ['task.link', 'task.update', 'task.comment'].includes(kind), kind);

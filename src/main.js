@@ -855,8 +855,13 @@ function createWindow({ show = true } = {}) {
   mainWindow = new BrowserWindow({
     width: 1080,
     height: 850,
+    minWidth: 720,
+    minHeight: 480,
     title: APP_NAME,
     icon: ICON_PATH,
+    // The pages draw their own top strip (html.desk): no separate title bar.
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 17 },
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,

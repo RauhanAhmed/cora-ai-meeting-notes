@@ -16,24 +16,22 @@
     <div class="onboarding-steps" id="onboardingSteps"></div>
 
     <section class="onboarding-step" data-step="welcome">
-      <span class="brand-mark" style="margin-bottom:16px"><span data-icon="mic" data-size="22"></span></span>
+      <span class="voices-mark" aria-hidden="true"><i></i><i></i><i></i></span>
       <h2>Welcome to Cora</h2>
-      <p class="muted">Cora records your meetings, transcribes and structures them, and separates speakers — 100% locally by default, using a local speech model and a local Liquid model on your own Mac. No account, no API key required.</p>
+      <p class="muted">Cora records your calls and writes down who said what, then turns it into notes.</p>
       <ul class="onboarding-feature-list">
-        <li><strong>Local transcription &amp; summaries</strong> — nothing leaves your Mac unless you choose cloud processing or cloud coaching.</li>
-        <li><strong>Auto meeting detection</strong> — Zoom, Google Meet, Teams, Slack Huddles.</li>
-        <li><strong>Live notepad</strong> alongside the transcript and summary for every meeting.</li>
-        <li><strong>Screenshot capture with local OCR</strong> so on-screen text is searchable too.</li>
-        <li><strong>A personal memory</strong> — names, terms, and context Cora learns from your own meetings, improving transcription accuracy over time.</li>
+        <li><strong>Names each speaker</strong> when your call app shows who is talking.</li>
+        <li><strong>Offers to record</strong> when a call starts. Nothing records until you say so.</li>
+        <li><strong>Stays on this Mac</strong> unless you pick a cloud service. No account needed.</li>
       </ul>
-      <p class="muted" style="margin-top:12px">You'll be asked for Microphone, Screen Recording, and Accessibility access along the way — each one explained right before macOS asks, never as a surprise.</p>
+      <p class="muted" style="margin-top:12px">Setup takes about two minutes. Cora explains each macOS permission before asking for it.</p>
       <div class="onboarding-actions"><button class="button primary" data-onboarding-next>Get started</button></div>
     </section>
 
     <section class="onboarding-step" data-step="profile" hidden>
-      <span class="kicker">STEP 1 OF 5</span>
+      <span class="kicker">Step 1 of 5</span>
       <h2>Your profile</h2>
-      <p class="muted">Cora only scores and coaches your own turns in a conversation, never anyone else's. The first time you confirm your voice on a real recording, this name is used automatically.</p>
+      <p class="muted">Your name goes on your side of every transcript.</p>
       <input type="text" id="onboardingName" placeholder="Your name" style="width:100%; padding:12px; border-radius:8px; border:1px solid var(--hairline); margin-top:12px">
       <input type="text" id="onboardingProfession" placeholder="Your profession or role (e.g. Engineering Manager)" style="width:100%; padding:12px; border-radius:8px; border:1px solid var(--hairline); margin-top:12px">
       <div class="onboarding-actions">
@@ -43,9 +41,9 @@
     </section>
 
     <section class="onboarding-step" data-step="meeting-types" hidden>
-      <span class="kicker">STEP 2 OF 5</span>
+      <span class="kicker">Step 2 of 5</span>
       <h2>What kinds of meetings do you have?</h2>
-      <p class="muted">Select any that apply — this shapes the default suggestions when you start a new meeting. You can change this anytime.</p>
+      <p class="muted">Pick any that apply. Cora suggests these first when you start a meeting.</p>
       <div id="onboardingMeetingTypes" class="onboarding-checklist"></div>
       <div class="onboarding-actions">
         <button class="button secondary" data-onboarding-back>Back</button>
@@ -54,9 +52,9 @@
     </section>
 
     <section class="onboarding-step" data-step="people" hidden>
-      <span class="kicker">STEP 3 OF 5</span>
+      <span class="kicker">Step 3 of 5</span>
       <h2>People you regularly talk with</h2>
-      <p class="muted">Optional, but it sharpens transcription accuracy from your very first recording instead of only after Cora learns your contacts over time. Add as many as you like.</p>
+      <p class="muted">Optional. Cora spells these names correctly from your first recording.</p>
       <div id="onboardingPeopleList" class="onboarding-people-list"></div>
       <div class="onboarding-people-form">
         <input type="text" id="onboardingPersonName" placeholder="Name">
@@ -78,8 +76,8 @@
     </section>
 
     <section class="onboarding-step" data-step="api-key" hidden>
-      <span class="kicker">STEP 1 OF 3</span>
-      <h2>Configure AI &amp; Credentials</h2>
+      <span class="kicker">Step 1 of 3</span>
+      <h2>Connect Google Gemini</h2>
       <p class="muted">Cora uses Google Gemini models to diarize, identify speakers, and coach your meetings. All credentials are saved securely in your macOS Keychain.</p>
 
       <div class="auth-tabs">
@@ -147,9 +145,9 @@
     </section>
 
     <section class="onboarding-step" data-step="permissions" hidden>
-      <span class="kicker">STEP 4 OF 5</span>
+      <span class="kicker">Step 4 of 5</span>
       <h2>Grant permissions</h2>
-      <p class="muted">Cora needs these to capture a meeting and identify speakers. Nothing records until you click Start.</p>
+      <p class="muted">Cora needs these to hear a call and see who is speaking. Nothing records until you start it.</p>
       <div class="permission-row">
         <div><strong>Microphone</strong><small class="muted">Captures your side of the call.</small></div>
         <span id="permMicStatus" class="stage-pill">Checking…</span>
@@ -182,9 +180,9 @@
     </section>
 
     <section class="onboarding-step" data-step="models" hidden>
-      <span class="kicker">STEP 5 OF 5</span>
+      <span class="kicker">Step 5 of 5</span>
       <h2>Processing &amp; privacy</h2>
-      <p class="muted">Where Cora turns your recordings into transcripts and notes. You can change this later in Settings &gt; Processing.</p>
+      <p class="muted">Where Cora turns your recordings into transcripts and notes. You can change this later in Settings &gt; Transcription &amp; notes.</p>
       <div id="onboardingLowRam"></div>
       <div id="onboardingModeCards" class="onboarding-checklist mode-cards"></div>
       <div id="onboardingCloudKey" class="permission-row" hidden>
@@ -203,7 +201,7 @@
         <div id="onboardingLiquidOptions" class="onboarding-checklist" style="margin-top:12px"></div>
       </div>
       <div class="permission-row" style="margin-top:16px">
-        <div><strong>Keep source audio after processing</strong><small class="muted">Off deletes the recording once its transcript and summary are ready — you keep the notes, not the audio. This also removes playback/seek for that meeting.</small></div>
+        <div><strong>Keep source audio after processing</strong><small class="muted">Turn this off to delete each recording once its transcript and notes are ready. You then can't play it back.</small></div>
         <label class="switch"><input type="checkbox" id="onboardingRetainAudio" checked><span class="slider"></span></label>
       </div>
       <div class="onboarding-actions">
@@ -487,8 +485,8 @@
           <button class="settings-nav-item" data-settings-panel="preferences">Preferences</button>
           <button class="settings-nav-item" data-settings-panel="recording">Recording</button>
           <button class="settings-nav-item" data-settings-panel="meeting-types">Meeting types</button>
-          <button class="settings-nav-item" data-settings-panel="models">Processing &amp; models</button>
-          <button class="settings-nav-item" data-settings-panel="cloud-models">Where models run</button>
+          <button class="settings-nav-item" data-settings-panel="models">Transcription &amp; notes</button>
+          <button class="settings-nav-item" data-settings-panel="cloud-models">AI providers</button>
           <button class="settings-nav-item" data-settings-panel="connections">Connections</button>
           <button class="settings-nav-item" data-settings-panel="mcp">Claude / ChatGPT (MCP)</button>
           <button class="settings-nav-item" data-settings-panel="privacy">Data &amp; privacy</button>
@@ -551,14 +549,14 @@
           </div>
 
           <div class="settings-panel" data-settings-content="models" hidden>
-            <h1 class="settings-title">Processing &amp; models</h1>
+            <h1 class="settings-title">Transcription &amp; notes</h1>
             <p class="settings-sub">Choose the processing defaults used after recording stops, and configure local models. You can override these choices for any manual run.</p>
             <div id="settingsProcessing" class="processing-controls"></div>
             <div id="settingsModelRows" class="settings-model-rows"></div>
           </div>
 
           <div class="settings-panel" data-settings-content="cloud-models" hidden>
-            <h1 class="settings-title">Where models run</h1>
+            <h1 class="settings-title">AI providers</h1>
             <p class="settings-sub">Local (Ollama, LM Studio, on-device) keeps meetings on your Mac. Hosted providers receive the transcript.</p>
 
             <h2 class="settings-section-title">Bring your own key</h2>

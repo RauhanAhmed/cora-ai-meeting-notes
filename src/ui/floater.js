@@ -137,7 +137,7 @@ function renderCaptions() {
     row.className = 'caption-line' + (c.final ? '' : ' partial');
     const inner = document.createElement('bdi');
     const who = document.createElement('span');
-    who.className = 'who';
+    who.className = c.who === 'You' ? 'who you' : 'who';
     who.textContent = `${c.who}: `;
     inner.appendChild(who);
     inner.appendChild(document.createTextNode(c.text));

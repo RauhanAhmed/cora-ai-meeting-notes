@@ -1,6 +1,6 @@
 # Processing profiles (minimal implementation)
 
-Setup and **Settings → Processing & models** save one `processing_preferences` object. Stopping a desktop recording already calls `/api/process-recording`; that route now resolves the saved profile once for the whole run. Existing installations preserve their previous ASR choice until a profile is saved. Saving credentials alone never selects cloud processing.
+Setup and **Settings → Transcription & notes** save one `processing_preferences` object. Stopping a desktop recording already calls `/api/process-recording`; that route now resolves the saved profile once for the whole run. Existing installations preserve their previous ASR choice until a profile is saved. Saving credentials alone never selects cloud processing.
 
 | Mode | Transcription | Notes |
 |---|---|---|

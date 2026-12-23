@@ -13,19 +13,19 @@
 <a class="sr-only" href="#main">Skip to content</a>
 <div class="app" id="app">
   <aside class="side" id="sidebar" aria-label="Sidebar">
-    <div class="ws"><span class="logo" aria-hidden="true">c</span><span>Cora</span><span class="grow"></span>
-      <button class="ib" type="button" id="collapseSidebar" aria-label="Hide sidebar" title="Hide sidebar (⌘\)">⇤</button></div>
-    <button class="search" type="button" id="openPalette" aria-label="Search and commands">⌕ Search<kbd>⌘K</kbd></button>
+    <div class="ws"><span class="logo" aria-hidden="true"></span><span class="wordmark">Cora</span><span class="grow"></span>
+      <button class="ib" type="button" id="collapseSidebar" aria-label="Hide sidebar" title="Hide sidebar (⌘\)" data-glyph="sidebar"></button></div>
+    <button class="search" type="button" id="openPalette" aria-label="Search and commands"><span data-glyph="search"></span>Search<kbd>⌘K</kbd></button>
     <div id="sideRecording" aria-live="polite"></div>
     <nav id="navMain" aria-label="Pages"></nav>
     <nav id="navPlugins" aria-label="Plugin pages"></nav>
     <div id="navRecentWrap" hidden><div class="slabel">Recent</div><nav id="navRecent" aria-label="Recent meetings"></nav></div>
-    <div id="navFoldersWrap" hidden><div class="slabel"><span class="grow">Folders</span><button class="ib" type="button" id="addFolder" aria-label="New folder" title="New folder">+</button></div><nav id="navFolders" aria-label="Folders"></nav></div>
-    <div class="side-bottom"><a class="nav" id="requestFeature" href="https://github.com/mkdsrt10/cora-ai-meeting-notes/issues/new?template=feature_request.yml" target="_blank" rel="noopener" data-track="request_feature" title="Opens a public GitHub issue in your browser"><span class="ico" aria-hidden="true">💡</span><span class="lbl">Request a feature</span></a><a class="nav" id="starRepo" href="https://github.com/mkdsrt10/cora-ai-meeting-notes" target="_blank" rel="noopener" data-track="open_github" title="Opens Cora on GitHub in your browser"><span class="ico" aria-hidden="true">★</span><span class="lbl">Star us on GitHub</span></a><button class="nav" type="button" data-go="settings"><span class="ico" aria-hidden="true">⚙</span><span class="lbl">Settings</span></button></div>
+    <div id="navFoldersWrap" hidden><div class="slabel"><span class="grow">Folders</span><button class="ib" type="button" id="addFolder" aria-label="New folder" title="New folder" data-glyph="plus"></button></div><nav id="navFolders" aria-label="Folders"></nav></div>
+    <div class="side-bottom"><button class="nav" type="button" data-go="settings"><span class="ico" data-glyph="settings"></span><span class="lbl">Settings</span></button><a class="ib" id="requestFeature" href="https://github.com/mkdsrt10/cora-ai-meeting-notes/issues/new?template=feature_request.yml" target="_blank" rel="noopener" data-track="request_feature" title="Request a feature (opens a public GitHub issue in your browser)"><span data-glyph="idea"></span><span class="sr-only">Request a feature</span></a><a class="ib" id="starRepo" href="https://github.com/mkdsrt10/cora-ai-meeting-notes" target="_blank" rel="noopener" data-track="open_github" title="Star us on GitHub (opens in your browser)"><span data-glyph="star"></span><span class="sr-only">Star us on GitHub</span></a></div>
   </aside>
   <main id="main" tabindex="-1">
     <header class="top">
-      <button class="ib" type="button" id="expandSidebar" aria-label="Show sidebar" title="Show sidebar (⌘\)" hidden>⇥</button>
+      <button class="ib" type="button" id="expandSidebar" aria-label="Show sidebar" title="Show sidebar (⌘\)" data-glyph="sidebar" hidden></button>
       <div class="crumb" id="crumb"></div>
       <div class="grow"></div>
       <div id="topActions"></div>
@@ -34,7 +34,7 @@
       <div><strong id="updateBannerText"></strong> <span class="muted" id="updateBannerReason"></span> <span class="fail" id="updateBannerError"></span></div>
       <span class="grow"></span><button class="btn q" id="updateLaterBtn" type="button">Later</button><button class="btn pri" id="updateNowBtn" type="button">Update</button>
     </div>
-    <div id="page"></div>
+    <div id="page"><div class="page"><p class="loading"><span class="spin"></span> Opening Cora…</p></div></div>
   </main>
 </div>
 <aside class="peek" id="confirmPanel" role="dialog" aria-label="Review suggestion" hidden></aside>
@@ -96,6 +96,7 @@
 
 <script src="/js/lib.js"></script>
 <script src="/js/usage.js"></script>
+<script src="/v2/js/icons.js"></script>
 <script src="/v2/js/shell.js"></script>
 <script src="/v2/js/surfaces.js"></script>
 <script src="/v2/js/data.js"></script>
@@ -106,6 +107,7 @@
 <script src="/js/model-setup.js"></script>
 <script src="/js/providers.js"></script>
 <script src="/js/transcript.js"></script>
+<script src="/v2/js/voices.js"></script>
 <script src="/js/tour.js"></script>
 <script src="/js/update-banner.js"></script>
 <script src="/js/pulse.js"></script>

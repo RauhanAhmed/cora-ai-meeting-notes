@@ -1,4 +1,4 @@
-// Settings -> Where models run: one form for every Provider and
+// Settings -> AI providers: one form for every Provider and
 // OpenAI-compatible preset (see GLOSSARY.md). Keys stay in the backend: the
 // renderer only learns whether one is saved, and "Load models" asks the
 // backend, which calls the provider's /models.
@@ -157,7 +157,7 @@ $('#byomSaveBtn')?.addEventListener('click', event => withProviderButton(event.c
   selectProviderPreset(activeProviderPreset);
   markConfiguredProviders(providerCredentials);
   const inUse = await offerProviderForNotes(activeProviderPreset);
-  showProviderMessage(true, inUse ? 'Saved. Cora writes your meeting notes with it.' : 'Saved. Pick it under Processing & models to use it.');
+  showProviderMessage(true, inUse ? 'Saved. Cora writes your meeting notes with it.' : 'Saved. Pick it under Transcription & notes to use it.');
   toast('Saved');
 }));
 

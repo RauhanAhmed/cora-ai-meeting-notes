@@ -101,8 +101,8 @@ menu bar, the Recording session, processing, MCP server.
 | Preferences (keep audio, open at login, tour) | Preferences | ✅ |
 | Recording (Microphone, Refresh) | Recording | ✅ |
 | Meeting types | Meeting types | ✅ |
-| Processing & models (profile incl. Live captions; Whisper/notes models, download) | Processing & models (same js/processing.js, js/model-setup.js) | ✅ |
-| Where models run (BYOK presets, test, load models, save) | Where models run (same js/providers.js) | ⚠️ "Use Google Cloud (Vertex AI)" credentials dialog not in v2 |
+| Transcription & notes (profile incl. Live captions; Whisper/notes models, download) | Transcription & notes (same js/processing.js, js/model-setup.js) | ✅ |
+| AI providers (BYOK presets, test, load models, save) | AI providers (same js/providers.js) | ⚠️ "Use Google Cloud (Vertex AI)" credentials dialog not in v2 |
 | Connections (connect, disconnect) | Connections, labels from the server | ✅ |
 | Notion / Slack extras under Connections | One Settings panel per plugin (app.settings_section, drawn by Cora) | ✅ |
 | Plugins on/off | Plugins (new; config.json plugins.<id>.enabled) | ✅ new |
@@ -124,7 +124,7 @@ menu bar, the Recording session, processing, MCP server.
 1. Live audio meters and the Microphone name on a live meeting.
 2. Find in transcript / notes (⌘F).
 3. Earlier version view shows notes only (no transcript).
-4. Vertex AI credentials dialog (Where models run).
+4. Vertex AI credentials dialog (AI providers).
 5. Onboarding runs in the classic look; tour slides still picture the classic look.
 6. Detection hint and live continuation audio preview.
 7. Coaching is not shown in v2 (its own ticket, Q41).

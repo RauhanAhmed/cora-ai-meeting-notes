@@ -6,7 +6,7 @@ the best accuracy, you can switch one setting to use Google Gemini instead.
 ## On this Mac
 
 These run on Apple Silicon and Intel through [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).
-Pick one under **Settings > Processing & models**; the language is detected.
+Pick one under **Settings > Transcription & notes**; the language is detected.
 
 | Model | Download | English error | Hindi error | Mixed Hindi-English calls | Speed on Intel |
 |---|---|---|---|---|---|
@@ -28,7 +28,7 @@ An update never switches or re-downloads a speech model you already use.
 
 ## Using Gemini
 
-1. **Settings > Where models run > Gemini**: add an AI Studio API key, or use Google Cloud (Vertex AI).
+1. **Settings > AI providers > Gemini**: add an AI Studio API key, or use Google Cloud (Vertex AI).
    Use a **paid / billing-enabled** key or Vertex: on the AI Studio free tier Google may use your audio
    to improve its products.
 2. **Settings > On-Device Models > Transcription engine**: choose *Google Gemini*.

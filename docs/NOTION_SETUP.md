@@ -47,7 +47,7 @@ After a meeting is processed:
 
 - **Only on your Confirm:** the Task you reviewed (title, assignee, due date, checklist, and the line "From ‹meeting›, ‹date›. (via Cora)"), or one comment on the Task you linked to.
 - **In the background:** reads your Tasks and the workspace's user names, so it can match and assign. Nothing from your meetings is sent.
-- **The suggestion itself** is made on this Mac with your notes model. If that model is a cloud one (Settings › Where models run), your open Task titles go to it with the action items.
+- **The suggestion itself** is made on this Mac with your notes model. If that model is a cloud one (Settings › AI providers), your open Task titles go to it with the action items.
 - **Disconnect** any time in Settings › Connections; that removes the token from the Keychain. If your organization turns on enterprise lockdown, connections are blocked.
 
 ## If something looks wrong

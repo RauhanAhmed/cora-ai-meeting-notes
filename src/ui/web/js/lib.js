@@ -2,6 +2,9 @@
 // formatting and the local API client. No DOM assumptions beyond fetch and
 // the clipboard. Classic script sharing global scope (load it first).
 
+// In the app the window has no title bar of its own (main.js createWindow).
+if(window.electronAPI) document.documentElement?.classList?.add('desk');
+
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtDate = value => value ? new Date(value).toLocaleString([], {dateStyle:'medium', timeStyle:'short'}) : 'Unknown date';
 const fmtDuration = seconds => `${Math.floor((seconds || 0) / 60)}:${String(Math.round(seconds || 0) % 60).padStart(2,'0')}`;

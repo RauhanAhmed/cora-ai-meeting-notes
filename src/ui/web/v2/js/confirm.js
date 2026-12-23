@@ -1,6 +1,6 @@
 // The confirm panel (ADR 0002): one right-side panel for every Proposal,
 // drawn by its kind, never by plugin. Same behaviour as the classic panel:
-// editable fields, the 🔒 line saying exactly what will be sent, Confirm
+// editable fields, the lock line saying exactly what will be sent, Confirm
 // (the only path to an external write) and Dismiss. "Review all" walks a
 // queue of Proposals, advancing after each decision.
 // Classic script sharing global scope with the other v2 files.
@@ -31,7 +31,7 @@ function targetCard(p){
   return `<div class="box" data-target-card><div class="lbl">${p.kind === 'task.link' ? 'LINK TO' : 'TASK'}</div>${p.target.url ? `<a href="${esc(p.target.url)}" target="_blank" rel="noopener">${title} ↗</a>` : title}</div>`;
 }
 
-// Kind-specific bodies; the frame (head, error, 🔒 line, buttons) is shared.
+// Kind-specific bodies; the frame (head, error, lock line, buttons) is shared.
 const KIND_BODY = {
   'task.create': p => fieldsAndBody(p),
   'task.link': p => targetCard(p) + fieldsAndBody(p),
@@ -52,9 +52,9 @@ function drawConfirmPanel(p){
   const error = p.error ? `<div class="error-box" role="alert">${esc(p.error === 'blocked_policy' ? 'Blocked by your organization’s policy.' : 'Last attempt failed: ' + p.error)}</div>` : '';
   const progress = confirmState.total > 1 ? `<span>${confirmState.done + 1} of ${confirmState.total}</span>` : '';
   return `<div class="ph"><span class="kind" data-kind="${esc(p.kind)}">${esc(layout.label)}</span>${progress}<span class="grow"></span>
-      <button type="button" class="ib" data-close-panel aria-label="Close">×</button></div>
+      <button type="button" class="ib" data-close-panel aria-label="Close">${glyph('close')}</button></div>
     <div class="pb"><h3 id="confirmTitle">${esc(p.title)}</h3>${error}${body}
-      <div class="sends" data-sends>🔒 <span>${esc(p.sends || 'Nothing is sent until you confirm.')}</span></div></div>
+      <div class="sends" data-sends>${glyph('lock')} <span>${esc(p.sends || 'Nothing is sent until you confirm.')}</span></div></div>
     <div class="pf"><button type="button" class="btn q" data-dismiss-proposal>Dismiss</button><span class="grow"></span>
       ${confirmState.queue.length ? '<button type="button" class="btn" data-skip-proposal>Skip</button>' : ''}
       <button type="button" class="btn pri" data-confirm-proposal>${esc(layout.verb)}</button></div>`;

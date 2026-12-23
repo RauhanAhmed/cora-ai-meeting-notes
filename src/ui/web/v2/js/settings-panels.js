@@ -63,8 +63,8 @@ defineSettingsPanel('meeting-types', { title: 'Meeting types', async render(host
     <button class="btn pri" type="button" data-save-meeting-types>Save</button>`;
 } });
 
-defineSettingsPanel('models', { title: 'Processing & models', async render(host){
-  host.innerHTML = `${head('Processing & models', 'The processing defaults used after recording stops, Live captions while recording, and the local models.')}
+defineSettingsPanel('models', { title: 'Transcription & notes', async render(host){
+  host.innerHTML = `${head('Transcription & notes', 'What turns a recording into a transcript and notes, and where that happens.')}
     <div class="proc" id="settingsProcessing"><p class="loading">Loading…</p></div><h3 class="sec">Local models</h3><div id="settingsModelRows"></div>`;
   await loadProcessingControls('#settingsProcessing');
   await renderSettingsModels();
@@ -88,8 +88,8 @@ async function renderSettingsModels(){
   $('#setLiquid').addEventListener('change', async e => { try{ await saveSetting('liquid_model', e.target.value); toast('Saved — used on the next notes generated'); }catch(error){ toast(error.message, true); } });
 }
 
-defineSettingsPanel('models-where', { title: 'Where models run', async render(host){
-  host.innerHTML = head('Where models run', 'Local (Ollama, LM Studio, on-device) keeps meetings on your Mac. Hosted providers receive the transcript.');
+defineSettingsPanel('models-where', { title: 'AI providers', async render(host){
+  host.innerHTML = head('AI providers', 'Connect the AI services you want to use. Models on this Mac keep meetings here; the others receive what you choose to send.');
   unpark('byom', host);
   await loadProviderSettings();
 } });
@@ -109,7 +109,7 @@ defineSettingsPanel('plugins', { title: 'Plugins', async render(host){
     ${plugins.map(p => `<div class="row-set"><div><strong>${esc(p.name)}</strong><small>${p.enabled ? 'On' : 'Off'}${p.enabled_by_default ? '' : ' by default'}</small></div><label class="toggle"><input type="checkbox" data-plugin-toggle="${esc(p.id)}"${p.enabled ? ' checked' : ''} aria-label="${esc(p.name)}"><span></span></label></div>`).join('')}`;
 } });
 
-defineSettingsPanel('mcp', { title: 'Claude / ChatGPT (MCP)', async render(host){
+defineSettingsPanel('mcp', { title: 'Claude & ChatGPT', async render(host){
   const res = await api('/api/mcp/config');
   const block = (title, help, text, id) => `<h3 class="sec">${esc(title)}</h3><p class="muted">${help}</p><pre class="box" id="${id}">${esc(text)}</pre><button class="btn sm" type="button" data-copy-pre="${id}">Copy</button>`;
   host.innerHTML = `${head('Claude Desktop & ChatGPT (MCP)', 'Cora includes a Model Context Protocol server: point Claude Desktop, Cursor, Windsurf or ChatGPT at it to query your transcripts and notes.')}
@@ -140,7 +140,7 @@ defineSettingsPanel('beta', { title: 'Beta', async render(host){
     <div class="field"><label for="setBetaName">Your name for the Cora team</label><input id="setBetaName" maxlength="100" value="${esc(name || '')}" placeholder="Optional"></div>
     <p><button class="btn" type="button" data-show-shared>Show what Cora shares</button></p>
     <h3 class="sec">Send feedback</h3><p class="muted">Anything not tied to one meeting. Please don't include customer names.</p>
-    <div class="rec-actions"><button type="button" class="btn sm" data-general-rating="up" aria-pressed="false" aria-label="Thumbs up">👍</button><button type="button" class="btn sm" data-general-rating="down" aria-pressed="false" aria-label="Thumbs down">👎</button></div>
+    <div class="rec-actions"><button type="button" class="btn sm" data-general-rating="up" aria-pressed="false" aria-label="Thumbs up">${glyph('up')}</button><button type="button" class="btn sm" data-general-rating="down" aria-pressed="false" aria-label="Thumbs down">${glyph('down')}</button></div>
     <div class="field"><label class="sr-only" for="setFeedback">Message</label><textarea id="setFeedback" maxlength="500" rows="3" placeholder="Your message to the Cora team"></textarea></div>
     <button class="btn" type="button" data-send-general>Send</button>
     <h3 class="sec">Audio on this Mac</h3><p class="muted">Older audio is removed first; transcripts and notes are kept.</p>

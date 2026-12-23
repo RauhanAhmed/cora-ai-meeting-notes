@@ -5,6 +5,9 @@
 
 const homeFilters = { q: '', folder: '', stage: '', type: '', person: '', from: '', to: '' };
 let meetingTypes = null;
+let filtersOpen = false;
+const PANEL_FILTERS = ['person', 'type', 'stage', 'from', 'to'];   // a folder already shows as the page title
+const filtersInUse = () => PANEL_FILTERS.filter(k => homeFilters[k]).length;
 const progressCache = {};
 
 function filteredMeetings(f = homeFilters){
@@ -26,7 +29,8 @@ function filteredMeetings(f = homeFilters){
 
 function statusCell(r){
   const stage = r.analysis_stage;
-  const pill = `<span class="status ${esc(stage)}">${esc(stageLabel(stage))}</span>`;
+  // Ready is the normal state: saying so on every row is noise.
+  const pill = stage === 'ready' ? '' : `<span class="status ${esc(stage)}">${esc(stageLabel(stage))}</span>`;
   const p = progressCache[r.id];
   const progress = stage === 'processing' && p?.active ? `<div class="progress" role="progressbar" aria-valuenow="${Math.round(p.percent || 0)}" aria-valuemin="0" aria-valuemax="100" title="${esc(p.stage || '')}"><i style="width:${Math.min(100, Math.max(5, p.percent || 10))}%"></i></div>` : '';
   const cont = r.continuation_status ? `<div class="s">${r.continuation_status === 'recording' ? 'Recording more audio…' : 'Processing more audio…'}</div>` : '';
@@ -34,22 +38,42 @@ function statusCell(r){
   return `${pill}${progress}${cont}${fail}`;
 }
 
+const dayKey = value => (value ? new Date(value).toDateString() : '');
+function dayLabel(value){
+  if(!value) return 'No date';
+  const day = new Date(value), now = new Date(), ago = n => new Date(now.getFullYear(), now.getMonth(), now.getDate() - n).toDateString();
+  if(day.toDateString() === ago(0)) return 'Today';
+  if(day.toDateString() === ago(1)) return 'Yesterday';
+  return day.toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long', ...(day.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
+}
+const timeOfDay = value => (value ? new Date(value).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
+
 function meetingRow(r){
-  const people = (r.participant_names || []).slice(0, 4);
-  return `<div class="mrow" role="button" tabindex="0" data-go="meeting" data-id="${esc(r.id)}">
-    <div><div class="t">${esc(r.title || 'Untitled meeting')}</div><div class="s">${esc(fmtDate(r.recorded_at))}${r.folder_id && folderName(r.folder_id) ? ` · ${esc(folderName(r.folder_id))}` : ''}</div></div>
-    <div class="avs" title="${esc((r.participant_names || []).join(', '))}">${people.map(avatar).join('')}${(r.participant_names || []).length > 4 ? `<span class="s">+${r.participant_names.length - 4}</span>` : ''}</div>
-    <span class="s">${esc(fmtDuration(r.duration_seconds))}</span>
-    <div>${statusCell(r)}</div></div>`;
+  const names = r.participant_names || [];
+  const folder = !homeFilters.folder && r.folder_id && folderName(r.folder_id);
+  const about = [folder, r.call_summary?.overview].filter(Boolean).join(' · ');
+  return `<div class="mrow meet" role="button" tabindex="0" data-go="meeting" data-id="${esc(r.id)}">
+    <span class="when" title="${esc(fmtDate(r.recorded_at))}">${esc(timeOfDay(r.recorded_at))}</span>
+    <div><div class="t">${esc(r.title || 'Untitled meeting')}</div>${about ? `<div class="s">${esc(about)}</div>` : ''}${statusCell(r)}</div>
+    <div class="avs" title="${esc(names.join(', '))}">${names.slice(0, 4).map(avatar).join('')}${names.length > 4 ? `<span class="s">+${names.length - 4}</span>` : ''}</div>
+    <span class="len">${esc(fmtDuration(r.duration_seconds))}</span></div>`;
+}
+function meetingDays(rows){
+  let day = null;
+  return rows.map(r => {
+    const head = dayKey(r.recorded_at) === day ? '' : `<h2 class="day">${esc(dayLabel(r.recorded_at))}</h2>`;
+    day = dayKey(r.recorded_at);
+    return head + meetingRow(r);
+  }).join('');
 }
 
 function renderMeetingRows(){
   const host = $('#homeRows'); if(!host) return;
   if(!store.loaded){ host.innerHTML = '<p class="loading"><span class="spin"></span> Loading meetings…</p>'; return; }
   const rows = filteredMeetings();
-  host.innerHTML = rows.length ? rows.map(meetingRow).join('')
+  host.innerHTML = rows.length ? meetingDays(rows)
     : store.recordings.length ? '<div class="empty"><strong>No meetings match.</strong>Try clearing a filter.</div>'
-      : '<div class="empty"><strong>No meetings yet.</strong>Start a New note, or Cora offers to record when it notices a call.</div>';
+      : '<div class="empty"><strong>No meetings yet.</strong>Start a new note, or join a call and Cora will offer to record it.</div>';
   for(const r of rows.filter(x => x.analysis_stage === 'processing')) refreshProgress(r.id);
 }
 
@@ -66,21 +90,23 @@ function homeControls(){
   const people = [...new Set(store.recordings.flatMap(r => r.participant_names || []))].sort();
   const opt = (v, label, cur) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(label)}</option>`;
   const live = store.recording === 'recording' || store.recording === 'paused';
-  return `<div class="home-head"><div><h1 class="ptitle">${esc(homeFilters.folder ? folderName(homeFilters.folder) || 'Folder' : 'Home')}</h1><p class="sub">Your meetings, newest first.</p></div>
-    <div class="rec-actions">${live ? `<span class="status recording">${store.recording === 'recording' ? '● Recording' : '⏸ Paused'} ${esc(recordingElapsed())}</span>
+  return `<div class="home-head"><div><h1 class="ptitle">${esc(homeFilters.folder ? folderName(homeFilters.folder) || 'Folder' : 'Home')}</h1></div>
+    <div class="rec-actions">${live ? `<span class="status recording">${store.recording === 'recording' ? '<i class="rec-dot"></i>Recording' : 'Paused'} ${esc(recordingElapsed())}</span>
       ${store.recording === 'recording' ? '<button class="btn" type="button" data-rec="pause">Pause</button>' : '<button class="btn" type="button" data-rec="resume">Resume</button>'}
       <button class="btn danger" type="button" data-rec="stop">Stop</button>${liveMeeting() ? `<button class="btn" type="button" data-go="meeting" data-id="${esc(liveMeeting().id)}">Open live note</button>` : ''}`
-      : '<button class="btn pri" type="button" data-rec="start">● New note</button>'}</div></div>
-    <div class="filters" role="search">
-      <input type="search" class="inp" id="homeSearch" placeholder="Search meetings, notes and people…" aria-label="Search meetings" value="${esc(homeFilters.q)}">
-      <select class="inp" data-filter="folder" aria-label="Folder">${opt('', 'All folders', homeFilters.folder)}${store.folders.map(f => opt(f.id, f.name, homeFilters.folder)).join('')}</select>
-      <select class="inp" data-filter="stage" aria-label="Status">${opt('', 'All statuses', homeFilters.stage)}${Object.entries(store.stages).map(([id, label]) => opt(id, label, homeFilters.stage)).join('')}</select>
-      <select class="inp" data-filter="type" aria-label="Meeting type">${opt('', 'All meeting types', homeFilters.type)}${(meetingTypes || []).map(t => opt(t.id, t.name, homeFilters.type)).join('')}</select>
-      <select class="inp" data-filter="person" aria-label="Person">${opt('', 'Anyone', homeFilters.person)}${people.map(n => opt(n, n, homeFilters.person)).join('')}</select>
-      <input type="date" class="inp" data-filter="from" aria-label="From date" value="${esc(homeFilters.from)}">
-      <input type="date" class="inp" data-filter="to" aria-label="To date" value="${esc(homeFilters.to)}">
+      : '<button class="btn pri" type="button" data-rec="start"><i class="rec-dot"></i>New note</button>'}</div></div>
+    <div class="find" role="search">
+      <label class="find-in">${glyph('search')}<input type="search" class="inp" id="homeSearch" placeholder="Search titles, summaries and people" aria-label="Search meetings" value="${esc(homeFilters.q)}"></label>
+      <button type="button" class="btn${filtersInUse() ? ' using' : ''}" id="homeFiltersBtn" aria-expanded="${filtersOpen}" aria-controls="homeFilters">${glyph('filter')}<span>Filter</span>${filtersInUse() ? `<b>${filtersInUse()}</b>` : ''}</button>
     </div>
-    <div class="list-head" aria-hidden="true"><span>Meeting</span><span>People</span><span>Length</span><span>Status</span></div>`;
+    <div class="filters" id="homeFilters"${filtersOpen ? '' : ' hidden'}>
+      <select class="inp" data-filter="folder" aria-label="Folder">${opt('', 'Any folder', homeFilters.folder)}${store.folders.map(f => opt(f.id, f.name, homeFilters.folder)).join('')}</select>
+      <select class="inp" data-filter="person" aria-label="Person">${opt('', 'Anyone', homeFilters.person)}${people.map(n => opt(n, n, homeFilters.person)).join('')}</select>
+      <select class="inp" data-filter="type" aria-label="Meeting type">${opt('', 'Any type', homeFilters.type)}${(meetingTypes || []).map(t => opt(t.id, t.name, homeFilters.type)).join('')}</select>
+      <select class="inp" data-filter="stage" aria-label="Status">${opt('', 'Any status', homeFilters.stage)}${Object.entries(store.stages).map(([id, label]) => opt(id, label, homeFilters.stage)).join('')}</select>
+      <span class="dates"><label>From <input type="date" class="inp" data-filter="from" aria-label="From date" value="${esc(homeFilters.from)}"></label> <label>to <input type="date" class="inp" data-filter="to" aria-label="To date" value="${esc(homeFilters.to)}"></label></span>
+      <button type="button" class="btn q sm" id="homeFiltersClear"${filtersInUse() ? '' : ' hidden'}>Clear</button>
+    </div>`;
 }
 
 async function renderHome(host, params = {}){
@@ -104,6 +130,22 @@ function drawHome(){
 definePage('home', { title: 'Home', render: renderHome });
 onStoreChange(() => { if(shell.page === 'home') { if(document.activeElement?.closest?.('.filters')) renderMeetingRows(); else drawHome(); } });
 
+function markFilters(){
+  const n = filtersInUse(), b = $('#homeFiltersBtn'); if(!b) return;
+  b.classList.toggle('using', n > 0);
+  b.innerHTML = `${glyph('filter')}<span>Filter</span>${n ? `<b>${n}</b>` : ''}`;
+  $('#homeFiltersClear').hidden = !n;
+}
+addEventListener('click', event => {
+  if(event.target.closest('#homeFiltersBtn')){
+    filtersOpen = !filtersOpen;
+    $('#homeFilters').hidden = !filtersOpen;
+    $('#homeFiltersBtn').setAttribute('aria-expanded', String(filtersOpen));
+  }else if(event.target.closest('#homeFiltersClear')){
+    PANEL_FILTERS.forEach(k => { homeFilters[k] = ''; });
+    drawHome();
+  }
+});
 addEventListener('input', event => {
   if(event.target.id !== 'homeSearch') return;
   homeFilters.q = event.target.value;
@@ -115,7 +157,7 @@ addEventListener('change', event => {
   if(f){
     homeFilters[f.dataset.filter] = f.value;
     trackAction('filter');
-    if(f.dataset.filter === 'folder') drawHome(); else renderMeetingRows();
+    if(f.dataset.filter === 'folder') drawHome(); else { renderMeetingRows(); markFilters(); }
     markNav();
     return;
   }

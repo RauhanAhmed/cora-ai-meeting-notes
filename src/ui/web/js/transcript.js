@@ -40,6 +40,7 @@ function transcriptAsText(segments){
     .map(s => s.engine === 'gap' ? `[${s.start}–${s.end}] ${gapText(s)}` : `[${s.start}–${s.end}] ${s.speaker}: ${s.text}`).join('\n\n');
 }
 
+const voiceStyle = name => (window.voiceColor ? ` style="--v:${window.voiceColor(name)}"` : '');   // v2/js/voices.js
 const isShownTurn = s => s.engine === 'gap' || (s.text && s.text !== '!');
 const gapText = s => `[not transcribed: ${s.reason || 'unknown reason'}]`;
 
@@ -61,7 +62,7 @@ function drawLiveTranscript(view, label){
   if(!host || !liveView || liveView !== view) return;
   const lines = [...view.lines.values()].sort((a, b) => (a.start - b.start) || (a.track === 'mic' ? -1 : 1));
   const rows = lines.map(l => `
-      <div class="timeline-turn live-turn${l.final ? '' : ' live-partial'}"><div class="timeline-turn-head">
+      <div class="timeline-turn live-turn${l.final ? '' : ' live-partial'}"${voiceStyle(l.track === 'mic' ? 'You' : (l.speaker || 'Them'))}><div class="timeline-turn-head">
         <span class="timeline-speaker">${esc(l.track === 'mic' ? 'You' : (l.speaker || 'Them'))}</span>
         <span class="timeline-time">${fmtDuration(l.start)}</span></div>
         <p class="timeline-text">${esc(l.text)}</p></div>`).join('');
@@ -136,7 +137,7 @@ function renderCleanTranscript(record){
         <span class="timeline-speaker"></span>
         <span class="timeline-time">${esc(s.start)}–${esc(s.end)}</span></div>
         <p class="timeline-text">${esc(gapText(s))}</p></div>` : `
-      <div class="timeline-turn"><div class="timeline-turn-head">
+      <div class="timeline-turn" data-start="${esc(s.start)}"${voiceStyle(s.speaker)}><div class="timeline-turn-head">
         <span class="timeline-speaker">${esc(s.speaker)}${s.source === 'manual' ? '<span class="speaker-source">edited</span>' : ''}${s.engine === 'local' ? '<span class="engine-note">transcribed on this Mac</span>' : ''}</span>
         <span class="timeline-time">${esc(s.start)}–${esc(s.end)}</span></div>
         <p class="timeline-text">${esc(s.text)}</p></div>`).join('');
