@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSMicrophoneUsageDescription</key><string>Cora records your side of meetings so it can transcribe them on this Mac.</string>
+  <key>NSAppleEventsUsageDescription</key><string>Cora checks which meeting app is in front to detect when a meeting starts.</string>
+  <key>NSSpeechRecognitionUsageDescription</key><string>With live captions on, Cora transcribes your call on this Mac as it happens.</string>
+</dict>
+</plist>
