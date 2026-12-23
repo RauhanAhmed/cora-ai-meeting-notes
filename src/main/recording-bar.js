@@ -38,12 +38,13 @@ function recordingBarMenu(data, actions, { compact = false } = {}) {
   return template;
 }
 
-// What to tell the user after picking a live mode. An engine is started with the
-// recorder, so a change waits for the next start or resume.
-function liveNotice(mode, { downloading = false } = {}) {
+// What to tell the user after picking a live mode; started: session.startCaptions().
+function liveNotice(mode, { downloading = false, started = 'later' } = {}) {
   if (mode === 'off') return 'Captions off from the next recording';
-  if (downloading) return 'Downloading the caption model (0.5 GB)';
-  return 'Captions start when you pause and resume';
+  if (downloading) return 'Downloading the caption model (0.5 GB). Captions start when it is ready';
+  if (started === 'running') return 'Captions are on';
+  if (started === 'later') return 'Captions start when recording does';
+  return 'Captions cannot run with the current settings';
 }
 
 module.exports = { recordingBarMenu, liveNotice };

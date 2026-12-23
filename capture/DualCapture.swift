@@ -135,13 +135,14 @@ final class LiveFeed {
     }
 
     /// Spawns the engine. Returns false (and reports paused) when it cannot start.
-    func start(enginePath: String, extraArgs: [String]) -> Bool {
+    func start(enginePath: String, extraArgs: [String], env: [String: String]? = nil) -> Bool {
         guard FileManager.default.isExecutableFile(atPath: enginePath) else {
             markDead(code: "engine_missing")
             return false
         }
         process.executableURL = URL(fileURLWithPath: enginePath)
         process.arguments = extraArgs + ["--track", track]   // extraArgs may start with a script for an interpreter
+        if let env = env { process.environment = ProcessInfo.processInfo.environment.merging(env) { $1 } }
         let input = Pipe(), output = Pipe()
         process.standardInput = input
         process.standardOutput = output
@@ -598,6 +599,7 @@ struct LiveConfig {
     var enginePath: String
     var engineArgs: [String]
     var echoCancel = true
+    var env: [String: String]? = nil
 }
 
 /// The stopped status: dropped seconds plus the echo canceller's counts.
@@ -637,22 +639,35 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
     var lastMicEnd = CMTime.invalid       // (micLock) end time of the last mic buffer written
     var observers: [NSObjectProtocol] = []
 
-    // Live transcript taps (nil unless --live). See LiveFeed.
-    var liveMic: LiveFeed?
-    var liveSys: LiveFeed?
-    var echoCanceller: EchoCanceller?
+    // Live transcript taps (nil until --live or LIVE_START). See LiveFeed.
+    let liveLock = NSLock()
+    var liveMic: LiveFeed?                // (liveLock)
+    var liveSys: LiveFeed?                // (liveLock)
+    var echoCanceller: EchoCanceller?     // (liveLock)
+    var liveClosed = false                // (liveLock) stopping: no engine may start any more
 
     init(requestedDeviceID: String?, live: LiveConfig? = nil) {
         self.requestedDeviceID = requestedDeviceID
         super.init()
-        if let live = live {
-            let canceller = live.echoCancel ? EchoCanceller() : nil
-            echoCanceller = canceller
-            liveMic = LiveFeed(track: "mic", canceller: canceller)
-            liveSys = LiveFeed(track: "sys", canceller: canceller)
-            _ = liveMic?.start(enginePath: live.enginePath, extraArgs: live.engineArgs)
-            _ = liveSys?.start(enginePath: live.enginePath, extraArgs: live.engineArgs)
+        if let live = live { startLive(live) }
+    }
+
+    /// Starts the live engines, at launch or while recording (LIVE_START). The
+    /// file being written is not involved. The engines are spawned outside the
+    /// lock, so the capture queues never wait for them. Not reentrant: launch,
+    /// then only the stdin reader.
+    func startLive(_ live: LiveConfig) {
+        guard liveLock.withLock({ liveMic == nil && !liveClosed }) else { return }
+        let canceller = live.echoCancel ? EchoCanceller() : nil
+        let mic = LiveFeed(track: "mic", canceller: canceller)
+        let sys = LiveFeed(track: "sys", canceller: canceller)
+        for feed in [mic, sys] { _ = feed.start(enginePath: live.enginePath, extraArgs: live.engineArgs, env: live.env) }
+        let late: Bool = liveLock.withLock {
+            guard !liveClosed else { return true }
+            (liveMic, liveSys, echoCanceller) = (mic, sys, canceller)
+            return false
         }
+        if late { [mic, sys].forEach { $0.close(timeout: 1) } }
     }
 
     /// Opens `device` as the session's only mic input, replacing any current
@@ -878,7 +893,7 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
     }
 
     func closeLive() {
-        let feeds = [liveMic, liveSys].compactMap { $0 }
+        let feeds: [LiveFeed] = liveLock.withLock { liveClosed = true; return [liveMic, liveSys].compactMap { $0 } }
         let group = DispatchGroup()
         for feed in feeds {
             DispatchQueue.global().async(group: group) { feed.close(timeout: 3) }
@@ -894,7 +909,7 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
             silenceBuffer(sampleBuffer)
         }
         writeBuffer(sampleBuffer, to: micInput, source: "Mic")
-        liveMic?.push(sampleBuffer)
+        liveLock.withLock { liveMic }?.push(sampleBuffer)
     }
 
     func silenceBuffer(_ buffer: CMSampleBuffer) {
@@ -911,7 +926,7 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .audio else { return }
         writeBuffer(sampleBuffer, to: sysInput, source: "Sys")
-        liveSys?.push(sampleBuffer)
+        liveLock.withLock { liveSys }?.push(sampleBuffer)
     }
     
     var lastEmittedSpeaker: String = ""
@@ -1101,7 +1116,9 @@ guard #available(macOS 13.0, *) else {
 //                                                --live-arg passed through) and relay its LIVE_* lines
 //   dual-capture --live-test <mic.wav> [<sys.wav>] [--live-engine <path>] [--live-arg <arg>]...
 //                                                no capture: push the WAVs through the same taps at
-//                                                real time (test seam), then exit 0
+//                                                real time (test seam), then exit 0; with --live-wait the
+//                                                engines start only when LIVE_START arrives on stdin
+//   stdin while recording: MUTE_MIC | UNMUTE_MIC | LIVE_START <json>   (captions turned on mid-call)
 //   --no-echo-cancel                             with --live/--live-test: the live mic tap skips the
 //                                                echo canceller (it is on by default)
 //   dual-capture --aec-test <mic.wav> <sys.wav> <out.wav>
@@ -1113,6 +1130,7 @@ var deviceArg: String?
 var listDevicesMode = false
 var liveMode = false
 var liveTestMode = false
+var liveWaitMode = false
 var liveEnginePath: String?
 var liveEngineArgs: [String] = []
 var echoCancel = true
@@ -1130,6 +1148,8 @@ while argIndex < args.count {
     } else if arg == "--live-test" {
         liveMode = true
         liveTestMode = true
+    } else if arg == "--live-wait" {
+        liveWaitMode = true
     } else if arg == "--live-engine" {
         if argIndex + 1 < args.count { liveEnginePath = args[argIndex + 1]; argIndex += 1 }
     } else if arg == "--live-arg" {
@@ -1147,9 +1167,10 @@ while argIndex < args.count {
 // A dead live engine must not kill the recorder through its stdin pipe.
 signal(SIGPIPE, SIG_IGN)
 
+let defaultLiveEngine = URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
+    .deletingLastPathComponent().appendingPathComponent("live-engine").path
 let liveConfig: LiveConfig? = liveMode ? LiveConfig(
-    enginePath: liveEnginePath ?? URL(fileURLWithPath: CommandLine.arguments[0]).resolvingSymlinksInPath()
-        .deletingLastPathComponent().appendingPathComponent("live-engine").path,
+    enginePath: liveEnginePath ?? defaultLiveEngine,
     engineArgs: liveEngineArgs, echoCancel: echoCancel) : nil
 
 /// --aec-test: a function so the output file is closed (header written) before exit.
@@ -1195,6 +1216,53 @@ func runAECTest(_ positionalArgs: [String]) -> Int32 {
 }
 
 if aecTestMode { exit(runAECTest(positionalArgs)) }
+
+/// LIVE_START {"engine": path?, "args": [..], "env": {..}}: captions turned on while recording.
+func liveStartConfig(_ json: String) -> LiveConfig? {
+    guard let raw = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else { return nil }
+    return LiveConfig(enginePath: raw["engine"] as? String ?? defaultLiveEngine, engineArgs: raw["args"] as? [String] ?? [],
+                      echoCancel: echoCancel, env: raw["env"] as? [String: String])
+}
+
+// Background stdin reader for MUTE_MIC / UNMUTE_MIC / LIVE_START commands
+func readCommands(for recorder: DualRecorder) {
+  DispatchQueue.global(qos: .userInitiated).async {
+    while let line = readLine() {
+        if line.hasPrefix("LIVE_START ") {
+            if let config = liveStartConfig(String(line.dropFirst(11))) { recorder.startLive(config) }
+            continue
+        }
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        if trimmed == "MUTE_MIC" {
+            recorder.isMicMuted = true
+            print("STATUS: MIC_MUTED")
+            fflush(stdout)
+        } else if trimmed == "UNMUTE_MIC" {
+            recorder.isMicMuted = false
+            print("STATUS: MIC_UNMUTED")
+            fflush(stdout)
+        }
+    }
+  }
+}
+
+if liveTestMode && liveWaitMode {
+    // Captions turned on mid-call: the same taps, idle until LIVE_START arrives on stdin.
+    let recorder = DualRecorder(requestedDeviceID: nil)
+    readCommands(for: recorder)
+    let files = positionalArgs.compactMap { try? AVAudioFile(forReading: URL(fileURLWithPath: $0)) }
+    for _ in 0..<Int((files.map { Double($0.length) / $0.processingFormat.sampleRate }.max() ?? 0) * 10) {
+        let (mic, sys) = recorder.liveLock.withLock { (recorder.liveMic, recorder.liveSys) }
+        for (feed, file) in zip([mic, sys], files) {
+            guard let pcm = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.processingFormat.sampleRate / 10)),
+                  (try? file.read(into: pcm, frameCount: pcm.frameCapacity)) != nil, pcm.frameLength > 0 else { continue }
+            feed?.push(pcm)
+        }
+        usleep(100_000)
+    }
+    recorder.closeLive()
+    exit(0)
+}
 
 if liveTestMode {
     // Test seam: the WAVs stand in for the mic and system tracks.
@@ -1272,21 +1340,7 @@ sig.setEventHandler {
 }
 sig.resume()
 
-// Background stdin reader for MUTE_MIC / UNMUTE_MIC commands
-DispatchQueue.global(qos: .userInitiated).async {
-    while let line = readLine() {
-        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-        if trimmed == "MUTE_MIC" {
-            recorder.isMicMuted = true
-            print("STATUS: MIC_MUTED")
-            fflush(stdout)
-        } else if trimmed == "UNMUTE_MIC" {
-            recorder.isMicMuted = false
-            print("STATUS: MIC_UNMUTED")
-            fflush(stdout)
-        }
-    }
-}
+readCommands(for: recorder)
 
 Task {
     do {

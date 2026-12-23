@@ -171,3 +171,19 @@ def test_helper_survives_an_engine_that_crashes(tmp_path):
 def test_old_helper_grammar_prints_no_live_lines():
     out = subprocess.run([str(CAPTURE), "--list-devices"], capture_output=True, text=True, timeout=30)
     assert out.returncode == 0 and "LIVE_" not in out.stdout
+
+
+def test_captions_can_be_turned_on_while_the_helper_is_running(tmp_path):
+    """LIVE_START on stdin starts both engines with their arguments and environment; before it, none runs."""
+    engine = tmp_path / "engine.py"
+    engine.write_text("import json, os, sys\n"
+                      "n = len(sys.stdin.buffer.read())\n"
+                      "print('LIVE_FINAL ' + json.dumps({'track': sys.argv[-1], 'heard': n > 0, 'env': os.environ.get('CORA_X'), 'arg': sys.argv[1]}))\n")
+    proc = subprocess.Popen([str(CAPTURE), "--live-test", "--live-wait", str(FIXTURES / "you.wav"), str(FIXTURES / "them.wav")],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+    start = "LIVE_START " + json.dumps({"engine": sys.executable, "args": [str(engine), "Hindi"], "env": {"CORA_X": "yes"}})
+    out, _ = proc.communicate(f"MUTE_MIC\nLIVE_START nonsense\n{start}\n{start}\n", timeout=60)
+    lines = parse(out)
+    finals = sorted((p["track"], p["heard"], p["env"], p["arg"]) for k, p in lines if k == "LIVE_FINAL")
+    assert finals == [("mic", True, "yes", "Hindi"), ("sys", True, "yes", "Hindi")]
+    assert proc.returncode == 0 and "MIC_MUTED" in out and lines[-1][1]["state"] == "stopped"

@@ -21,6 +21,9 @@
 //   session.shutdown() -> Promise     stop, then wait for every finishing Recording
 //   session.pause() -> { ok, id, status } | { ok: false, error }
 //   session.resume() -> Promise<{ ok, status } | { ok: false, error }>
+//   session.startCaptions() -> Promise<'running' | 'later' | 'blocked' | 'off'>
+//     the live setting was just turned on: start its engine in this Recording
+//     now ('later': nothing is capturing, so the next start or resume does it)
 //   session.setMuted(bool) -> { ok, isMuted }
 //   session.appendNote(text) -> Promise<bool>
 //   'state' event: emitted with state() on every change (mute included)
@@ -123,6 +126,8 @@ function deferredHelper(startHelper, optsPromise) {
     if (muted !== null) real.setMuted(muted);
   });
   h.setMuted = (value) => { if (real) real.setMuted(value); else muted = value; };
+  h.startLive = (options) => { if (real) real.startLive(options); };
+  h.ready = ready;
   h.stop = async () => {
     stopped = true;
     await ready;
@@ -326,10 +331,12 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
     const h = ready
       ? startHelper(withLive({ ...opts, deviceId: mic ? mic.deviceId : null }, liveSetting))
       : deferredHelper(startHelper, Promise.all([micPending, livePending]).then(([m, l]) => {
+        h.captioned = Boolean(l && l.helper);
         onLiveResolved(l, id, chunkOffset, h);
         return withLive({ ...opts, deviceId: m ? m.deviceId : null }, l);
       }));
     if (ready) onLiveResolved(liveSetting, id, chunkOffset, h);
+    h.captioned = Boolean(ready && liveSetting && liveSetting.helper);
     helper = h;
     h.on('event', (ev) => onHelperEvent(h, ev));
     h.on('exit', (info) => onHelperExit(h, info || {}));
@@ -595,6 +602,25 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
     return { ok: true, status: 'recording' };
   }
 
+  async function startCaptions() {
+    if (!liveAdapter || phase !== 'recording') return 'later';
+    if (helper && helper.ready) await helper.ready;   // the recorder is still being spawned
+    const setting = await resolveLive(liveAdapter);
+    const h = helper;   // the one capturing now: a pause or stop may have come meanwhile
+    if (phase !== 'recording' || !h) return 'later';
+    if (h.captioned) return 'running';
+    if (setting.blocked) return 'blocked';
+    if (!setting.helper) return 'off';
+    // One that never had an engine (refused at start) gives way to the real one.
+    if (live && !live.status().engine) { live.end(); live = null; }
+    liveSetting = setting;
+    h.captioned = true;
+    onLiveResolved(setting, recordingId, clock.now() - sessionStartedAt, h);
+    if (live && lastSpeaker) live.speaker(lastSpeaker);
+    h.startLive(setting.helper);
+    return 'running';
+  }
+
   function setMuted(value) {
     muted = Boolean(value);
     if (helper) helper.setMuted(muted);
@@ -621,6 +647,7 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
     shutdown,
     pause,
     resume,
+    startCaptions,
     setMuted,
     appendNote,
     on: (name, fn) => { events.on(name, fn); return () => events.off(name, fn); },

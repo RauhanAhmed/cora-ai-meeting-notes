@@ -76,3 +76,60 @@ test('a reply that repeats the question is kept; its echo is not', () => {
   assert.equal(isEcho('Yes we can ship the release on Friday', 10.8, 12.6, asked), false);
   assert.equal(isEcho('can we ship the release on friday', 8.25, 10.3, asked), true);
 });
+
+const liveSession = (mode) => {
+  const helpers = fakeHelpers();
+  const clock = fakeClock();
+  const session = createRecordingSession({ startHelper: helpers.startHelper, api: fakeApi(), clock, queue: { enqueue() {} },
+    live: { mode: async () => mode.value, helperOptions: (m) => (mode.blocked ? { blocked: 'multilingual_model_missing' } : { engine: m }), files: null } });
+  return { helpers, clock, session };
+};
+
+test('captions turned on during a recording start at once, on the same recorder', async () => {
+  const mode = { value: 'off' };
+  const { helpers, clock, session } = liveSession(mode);
+  const captions = [];
+  session.on('caption', (c) => captions.push(c));
+  assert.equal(await session.startCaptions(), 'later');
+  session.start({});
+  await clock.advance(60000);
+  mode.value = 'on_device_multilingual';
+  assert.equal(await session.startCaptions(), 'running');
+  assert.equal(await session.startCaptions(), 'running');
+  assert.equal(helpers.started.length, 1);
+  assert.deepEqual(helpers.last().liveStarts, [{ engine: 'on_device_multilingual' }]);
+  helpers.last().send({ type: 'liveText', track: 'sys', seg: 0, start: 1, end: 2, text: 'hello there', final: true, lagMs: 100 });
+  assert.equal(captions[0].start, 61);   // seconds since the recording began, not since captions did
+  await session.stop('user');
+});
+
+test('captions refused at the start begin once their model is there', async () => {
+  const mode = { value: 'on_device_multilingual', blocked: true };
+  const { helpers, clock, session } = liveSession(mode);
+  session.start({});
+  await clock.advance(1000);
+  assert.equal(session.state().live.state, 'paused');
+  assert.equal(await session.startCaptions(), 'blocked');
+  mode.blocked = false;
+  assert.equal(await session.startCaptions(), 'running');
+  assert.equal(session.state().live.state, 'starting');
+  assert.equal(helpers.last().liveStarts.length, 1);
+  await session.stop('user');
+});
+
+test('captions clicked while the recorder is still being spawned reach it', async () => {
+  const helpers = fakeHelpers();
+  const mode = { value: 'off' };
+  let micFound;
+  const session = createRecordingSession({ startHelper: helpers.startHelper, api: fakeApi(), clock: fakeClock(), queue: { enqueue() {} },
+    microphone: { chosen: () => new Promise((resolve) => { micFound = resolve; }), devices: () => [] },
+    live: { mode: async () => mode.value, helperOptions: (m) => ({ engine: m }), files: null } });
+  session.start({});
+  await new Promise((resolve) => setImmediate(resolve));
+  mode.value = 'on_device_multilingual';
+  const turnedOn = session.startCaptions();
+  micFound(null);
+  assert.equal(await turnedOn, 'running');
+  assert.deepEqual(helpers.last().liveStarts, [{ engine: 'on_device_multilingual' }]);
+  await session.stop('user');
+});

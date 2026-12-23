@@ -748,8 +748,25 @@ const tellFloater = (message) => {
 async function setLiveCaptions(mode, bar) {
   await postJson('/api/recording-bar', { live: mode });
   const downloading = mode === 'on_device_multilingual' && bar.live_refused === 'model_missing';
-  if (downloading) await postJson('/api/models/download', { id: bar.live_model });
-  return liveNotice(mode, { downloading });
+  if (downloading) {
+    await postJson('/api/models/download', { id: bar.live_model });
+    startCaptionsWhenReady();
+    return liveNotice(mode, { downloading });
+  }
+  return liveNotice(mode, { started: mode === 'off' ? 'off' : await recording.startCaptions() });
+}
+// The caption model is downloading: start captions in this recording once it is there.
+let captionWait = null;
+function startCaptionsWhenReady() {
+  clearInterval(captionWait);
+  const giveUp = Date.now() + 30 * 60000;
+  const { rootId, recordingId } = recording.state();
+  const key = rootId || recordingId;
+  captionWait = setInterval(async () => {
+    const now = recording.state();
+    if (Date.now() > giveUp || !key || (now.rootId || now.recordingId) !== key) { clearInterval(captionWait); return; }
+    if (now.phase === 'recording' && ['running', 'off'].includes(await recording.startCaptions())) clearInterval(captionWait);
+  }, 3000);
 }
 handleTrusted('floater-menu', async (_event, compact) => {
   const bar = await fetchJson('/api/recording-bar').then(JSON.parse).catch(() => null);

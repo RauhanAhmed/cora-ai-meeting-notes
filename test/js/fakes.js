@@ -45,6 +45,7 @@ function fakeHelpers() {
     h.stdin = [];
     h.exited = false;
     h.setMuted = (muted) => h.stdin.push(muted ? 'MUTE_MIC' : 'UNMUTE_MIC');
+    h.startLive = (options) => { h.liveStarts = [...(h.liveStarts || []), options]; };
     h.stop = async () => {
       h.stopCalls = (h.stopCalls || 0) + 1;
       if (!h.exited) h.die(0);

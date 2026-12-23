@@ -11,6 +11,7 @@
 //   helper.on('event', (ev) => ...)   // see parseHelperLine for event shapes
 //   helper.on('exit', ({ code, signal }) => ...)  // dual-capture exited
 //   helper.setMuted(true)            // MUTE_MIC / UNMUTE_MIC over stdin
+//   helper.startLive(live)           // LIVE_START: captions turned on while recording
 //   await helper.stop()              // SIGINT both, resolve once both exit
 //                                    // (SIGKILL after exitTimeoutMs)
 //
@@ -136,6 +137,7 @@ function createCaptureHelperFactory(bins, dirs, { exitTimeoutMs = EXIT_TIMEOUT_M
     // A cloud engine is a Python child of dual-capture: it needs the server's environment.
     const capture = spawn(bins.captureBin, live ? [...args, ...liveArgs(live)] : args,
       live && live.env ? { env: { ...process.env, ...live.env } } : undefined);
+    capture.stdin?.on?.('error', () => {}); // it may exit first
     capture.on('error', (err) => {
       handle.emit('event', { type: 'error', message: err.message });
       if (!capture.pid) emitExit(-1, null);
@@ -174,6 +176,16 @@ function createCaptureHelperFactory(bins, dirs, { exitTimeoutMs = EXIT_TIMEOUT_M
     handle.setMuted = (muted) => {
       if (capture.stdin && !capture.stdin.destroyed) {
         try { capture.stdin.write(muted ? 'MUTE_MIC\n' : 'UNMUTE_MIC\n'); } catch {}
+      }
+    };
+
+    handle.startLive = (options) => {
+      const [engine, ...args] = Array.isArray(options.command) ? options.command : [];
+      const env = Object.fromEntries(Object.entries(options.env || {})
+        .filter(([k, v]) => v !== undefined && process.env[k] !== String(v)).map(([k, v]) => [k, String(v)]));
+      const message = engine ? { engine, args: args.map(String), env } : { args: options.locale ? ['--locale', String(options.locale)] : [], env };
+      if (capture.stdin && !capture.stdin.destroyed) {
+        try { capture.stdin.write(`LIVE_START ${JSON.stringify(message)}\n`); } catch {}
       }
     };
 
