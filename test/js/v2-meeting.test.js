@@ -193,6 +193,14 @@ test('your notes sit inside Notes and save what you type; Participants link to P
   assert.deepEqual(p.posts().find((c) => c.url === '/api/recording/participant').body, { id: 'r1', raw_name: 'Alex R', action: 'map', person_id: 'p1' });
 });
 
+test('Export has its own button, once the meeting is processed', async () => {
+  const p = await meeting();
+  await p.click('[data-open-menu="export"]');
+  assert.deepEqual(p.$$('.menu [data-meeting-cmd]').map((b) => b.dataset.meetingCmd), ['export', 'export-transcript', 'copy-notes']);
+  const busy = await meeting({ record: { ...REC, analysis_stage: 'processing' } });
+  assert.ok(!busy.$('[data-open-menu="export"]') && busy.$('#meetingMenu'));
+});
+
 test('notices, key phrases and earlier versions, as in the classic look', async () => {
   const record = { ...REC, needs_speaker_confirmation: true, speaker_profiles: [{ speaker_id: 'S1', label: { name: 'Speaker 1' }, turns: 4 }, { speaker_id: 'S2', turns: 2 }],
     suggested_self_speaker_id: 'S2', cloud_offer: 'slow', key_phrases: [{ term: 'Team tier' }], versions: ['20261118T120000'] };
@@ -204,7 +212,7 @@ test('notices, key phrases and earlier versions, as in the classic look', async 
   await p.click('[data-dismiss-cloud]');
   assert.ok(p.posts().some((c) => c.url === '/api/recording/cloud-offer/dismiss'));
   assert.ok(!p.$('#addPhrase'), 'key phrases are not in the header');
-  await p.click('[data-open-menu]');
+  await p.click('#meetingMenu');
   await p.click('[data-meeting-cmd="key-phrases"]');
   assert.match(text(p.$('#keyPhrases')), /Team tier/);
   await p.input('#addPhrase', 'Pricing v2');

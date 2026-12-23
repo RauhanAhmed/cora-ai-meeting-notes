@@ -1,6 +1,7 @@
 """Settings, credentials, onboarding, models, vocabulary memory, MCP config."""
 from __future__ import annotations
 import datetime as dt
+import shlex
 import shutil
 from pathlib import Path
 
@@ -69,7 +70,7 @@ def get_api_mcp_config(req, path: str, query: dict) -> None:
     return req.send_json({
         "claude_desktop_config": claude_config,
         "cursor_config": cursor_config,
-        "claude_code_command": f"claude mcp add cora {py_bin} {mcp_script}",
+        "claude_code_command": f"claude mcp add cora -- {shlex.quote(py_bin)} {shlex.quote(mcp_script)}",
         "mcp_script_path": mcp_script,
         "python_bin": py_bin,
     })

@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- A Mac with Apple Silicon (M1 or later), macOS 14 Sonoma or newer
+- A Mac with macOS 14 Sonoma or newer, Apple Silicon (M1 or later) or Intel
 - ~2 GB free for the app, plus ~1–3 GB for models downloaded on first use
 
 Nothing else: the app bundles its own Python runtime and ffmpeg.
@@ -15,7 +15,7 @@ Paste this in Terminal:
 curl -fsSL https://raw.githubusercontent.com/mkdsrt10/cora-ai-meeting-notes/production/scripts/install.sh | bash
 ```
 
-It downloads the latest release over HTTPS, checks it against the release's published SHA-256, copies
+It downloads the latest release for your Mac's chip over HTTPS, checks it against the release's published SHA-256, copies
 the app into `/Applications` (or `~/Applications` if that isn't writable) and finishes. No `sudo`, and it
 never runs anything from the download. The script is short, so [read it first](../scripts/install.sh) if
 you like. Options: `--version v0.2.2`, `--dir PATH`, `--open`, `--dry-run`. Running it again updates the
@@ -65,7 +65,7 @@ never a build of their own.
 
 ## Install the DMG by hand
 
-1. Download `Cora-AI-Meeting-Notes-<version>-arm64.dmg` from the
+1. Download `Cora-AI-Meeting-Notes-<version>-arm64.dmg` (Apple Silicon) or `…-x86_64.DMG` (Intel) from the
    [latest release](https://github.com/mkdsrt10/cora-ai-meeting-notes/releases/latest).
    Optionally verify it: `shasum -a 256 -c Cora-AI-Meeting-Notes-<version>-arm64.dmg.sha256`.
 2. Open the DMG and drag **Cora AI Meeting Notes** into **Applications**.
@@ -77,8 +77,8 @@ never a build of their own.
    recorded) and **Accessibility** (live speaker names) when asked. See [SETUP.md](SETUP.md) if a prompt
    doesn't appear.
 
-The first transcription downloads the speech model (`mlx-community/whisper-small-mlx` by default) and
-the notes model (`mlx-community/Qwen3-4B-Instruct-2507-4bit`) from Hugging Face. After that, everything
+The first transcription downloads the speech model (Nemotron 3.5, 0.5 GB) and the notes model (Qwen3 4B,
+2.5 GB) from Hugging Face. After that, everything
 runs offline.
 
 ## Where things live
@@ -94,5 +94,5 @@ To uninstall, delete the app; delete the data folder too if you want your meetin
 
 ```bash
 make setup
-make app      # -> dist/Cora-AI-Meeting-Notes-<version>-arm64.dmg
+make app      # -> dist/Cora-AI-Meeting-Notes-<version>-arm64.dmg, or -x86_64.DMG on Intel
 ```

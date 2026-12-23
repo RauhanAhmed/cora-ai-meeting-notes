@@ -21,6 +21,8 @@
 #           --no-telemetry  with --team: build without the receiver on purpose
 #                    (a local test build that must never send). Never publish one.
 set -euo pipefail
+# In a Terminal running under Rosetta, start again as this Mac's own chip.
+[[ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" != 1 ]] || exec arch -arm64 /bin/bash "$0" "$@"
 cd "$(dirname "$0")/.."
 
 TEAM=0
@@ -29,7 +31,7 @@ ARCH=""
 while [[ $# -gt 0 ]]; do
   arg="$1"; shift
   case "$arg" in
-    --arch) ARCH="${1:-}"; [[ $# -gt 0 ]] && shift ;;
+    --arch) [[ $# -gt 0 ]] || { echo "--arch needs arm64 or x64" >&2; exit 1; }; ARCH="$1"; shift ;;
     --team) TEAM=1 ;;
     --no-telemetry) NO_TELEMETRY=1 ;;
     *) echo "unknown option: $arg" >&2; exit 1 ;;
@@ -42,8 +44,8 @@ HOST="$(uname -m)"
 # ending in lowercase ".dmg" whatever its chip, so an Intel ".dmg" could replace
 # an Apple Silicon app. macOS opens both the same way.
 case "$ARCH" in
-  arm64) MACH=arm64;  PACKED=dist/mac-arm64; DMG_SUFFIX=arm64.dmg;  LOCAL_ML="mlx.core, mlx_whisper, mlx_lm" ;;
-  x64)   MACH=x86_64; PACKED=dist/mac;       DMG_SUFFIX=x86_64.DMG; LOCAL_ML="ctranslate2, faster_whisper, llama_cpp" ;;
+  arm64) MACH=arm64;  PACKED=dist/mac-arm64; DMG_SUFFIX=arm64.dmg;  LOCAL_ML="mlx.core, mlx_whisper, mlx_lm, transcribe_cpp" ;;
+  x64)   MACH=x86_64; PACKED=dist/mac;       DMG_SUFFIX=x86_64.DMG; LOCAL_ML="transcribe_cpp, llama_cpp" ;;
   *) echo "unknown architecture: $ARCH (arm64 or x64)" >&2; exit 1 ;;
 esac
 if [[ "$HOST" != "$MACH" ]]; then
@@ -128,9 +130,10 @@ else
   rm -rf "$RUNTIME" "$REQ"
   cp -R "$PYROOT" "$RUNTIME"
   # Prebuilt wheels only: a source build links this Mac's Homebrew libraries.
-  # Two have no Intel wheel and are compiled here to need nothing outside the app:
-  # cryptography (scripts/build-openssl.sh) and llama-cpp-python, for any Intel Mac
-  # that runs macOS 14 (all have AVX2), not just this one's CPU.
+  # Three are compiled here for Intel, to need nothing outside the app:
+  # cryptography (scripts/build-openssl.sh), llama-cpp-python (neither has a wheel)
+  # and transcribe-cpp-native, whose wheel lacks AVX2 and is several times slower.
+  # Every Intel Mac that runs macOS 14 has AVX2, so this is not tuned to this one.
   PIP=(uv pip install --python "$RUNTIME/bin/python3" --break-system-packages --no-cache --quiet --only-binary :all:)
   if [[ "$ARCH" == x64 ]]; then
     ./scripts/build-openssl.sh
@@ -138,7 +141,7 @@ else
     OPENSSL_DIR="$PWD/build/x64/openssl" OPENSSL_STATIC=1 OPENSSL_NO_VENDOR=1 MACOSX_DEPLOYMENT_TARGET=14.0 \
       CARGO_BUILD_TARGET=x86_64-apple-darwin \
       CMAKE_ARGS="-DCMAKE_OSX_ARCHITECTURES=x86_64 -DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON -DGGML_BMI2=ON -DGGML_METAL=OFF -DGGML_OPENMP=OFF -DLLAMA_OPENSSL=OFF" \
-      "${PIP[@]}" --no-binary cryptography --no-binary llama-cpp-python -r "$REQ.next"
+      "${PIP[@]}" --no-binary cryptography --no-binary llama-cpp-python --no-binary transcribe-cpp-native -r "$REQ.next"
   else
     "${PIP[@]}" -r "$REQ.next"
   fi

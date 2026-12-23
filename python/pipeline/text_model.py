@@ -169,7 +169,7 @@ def _adapter(preset: str, model: str, settings: dict[str, Any]) -> Any:
     kind = provider_of(preset)
     if kind == "local_mlx":
         if local_engine.backend() == local_engine.CPU:
-            return local_engine.LlamaText(model if local_engine.runs_here(model) else LOCAL_DEFAULT)
+            return local_engine.LlamaText(model if local_engine.llm_runs_here(model) else LOCAL_DEFAULT)
         return MlxText(model)
     if kind == "anthropic":
         return AnthropicText(model, settings.get("api_key") or "")

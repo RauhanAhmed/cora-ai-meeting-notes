@@ -219,10 +219,10 @@ def test_local_fallback_transcribes_only_the_speech_inside_the_window(monkeypatc
     from pipeline import config, transcribe, transcriber
     monkeypatch.setattr(config, "resolve_whisper_model", lambda: "mlx-community/whisper-large-v3-turbo")
     monkeypatch.setattr(config, "model_ready", lambda model_id: True)
-    monkeypatch.setattr(transcriber, "_mlx_installed", lambda: True)
+    monkeypatch.setattr("pipeline.local_engine.installed", lambda model_id: True)
     seen = []
 
-    def chunks(audio, speech, prompt, prompt_for):        # stands in for MLX Whisper
+    def chunks(audio, speech, prompt, prompt_for, cuts):        # stands in for MLX Whisper
         seen.append((audio, speech, prompt))
         return [{"start": a, "end": b, "text": "heard"} for a, b in speech]
     monkeypatch.setattr(transcribe, "_transcribe_chunks", chunks)

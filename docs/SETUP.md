@@ -10,7 +10,7 @@ make dev
 
 `make setup` (`scripts/bootstrap.sh`) is safe to re-run. It:
 
-1. checks macOS 14+ on Apple Silicon and the Xcode Command Line Tools;
+1. checks macOS 14+ and the Xcode Command Line Tools;
 2. installs `ffmpeg`, `node` and `uv` via Homebrew if missing;
 3. installs Python deps exactly as locked in `uv.lock` (`uv sync --frozen`) into `.venv/`;
 4. installs Node deps from `package-lock.json` (`npm ci`);

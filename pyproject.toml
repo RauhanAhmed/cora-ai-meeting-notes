@@ -1,19 +1,19 @@
 [project]
 name = "cora"
 version = "0.1.0"
-description = "Cora AI Meeting Notes: local-first meeting memory for macOS: capture, transcribe, and summarize meetings on Apple Silicon."
+description = "Cora AI Meeting Notes: local-first meeting memory for macOS: capture, transcribe, and summarize meetings on your Mac."
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.10"
-# Local models: MLX on Apple Silicon (needs Metal), CTranslate2 (faster-whisper) on
-# Intel. The markers keep one lockfile for both; see docs/INTEL.md.
+# Local models: speech through transcribe.cpp on both chips; MLX on Apple Silicon (needs
+# Metal), llama.cpp on Intel. The markers keep one lockfile for both; see docs/INTEL.md.
 # System dependency (not pip-installable): `brew install ffmpeg`.
 dependencies = [
     "mlx>=0.32; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "mlx-metal>=0.32; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "mlx-whisper>=0.4; sys_platform == 'darwin' and platform_machine == 'arm64'",
     "mlx-lm>=0.31; sys_platform == 'darwin' and platform_machine == 'arm64'",
-    "faster-whisper>=1.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+    "transcribe-cpp==0.6.0; sys_platform == 'darwin'",
     "llama-cpp-python>=0.3.38; sys_platform == 'darwin' and platform_machine == 'x86_64'",
     "numpy>=2.2",
     "json-repair>=0.63",
@@ -38,8 +38,8 @@ dev = ["pytest>=8", "ruff>=0.6"]
 
 [tool.uv]
 package = false
-# Every locked package must have a prebuilt wheel for both Macs: a source build
-# links this machine's Homebrew libraries and breaks on everyone else's.
+# Lock versions that install on both Macs. On Intel, cryptography and llama-cpp-python
+# have no wheel; scripts/build-app.sh compiles them without this machine's Homebrew libraries.
 required-environments = [
     "sys_platform == 'darwin' and platform_machine == 'arm64'",
     "sys_platform == 'darwin' and platform_machine == 'x86_64'",

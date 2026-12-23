@@ -18,7 +18,7 @@ from .common import _parse_ts, _write_progress, format_ts
 from .config import resolve_whisper_model
 from .llm import UNTRUSTED, _last_llm_stats
 from .notes import _markdown_bullets
-from .speakers import read_tiles, timeline_name, write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_ax_participants, attribute_speaker, resolve_other_participant_name
+from .speakers import both_track_levels, read_tiles, side_of, timeline_name, track_sides, voice_changes, write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_ax_participants, attribute_speaker, resolve_other_participant_name
 from .transcriber import transcriber
 from . import romanize
 from .context import build_context
@@ -198,6 +198,10 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
     # transcription_context.json for debugging and training.
     context = build_context(folder, title)
     prompt = context.prompt()
+    # Each audio part has its own tracks and tile timeline, on its own clock.
+    part_levels = [both_track_levels(pfile) for pfile in part_files]
+    part_sides = [track_sides(levels) for levels in part_levels]
+    part_tiles = [read_tiles(folder, pfile, idx + 1, part_levels[idx]) for idx, pfile in enumerate(part_files)]
     raw_segments = []
     total_audio_duration = 0.0
     total_speech_duration = 0.0
@@ -215,7 +219,8 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
             return chunk_prompt
 
         p_segs, p_dur, p_speech = asr.transcribe(pfile, prompt=prompt, keep_audio_in=(folder if idx == 0 else None),
-                                                 prompt_for=prompt_for, context=context, offset=current_time_offset)
+                                                 prompt_for=prompt_for, context=context, offset=current_time_offset,
+                                                 cuts=voice_changes(part_tiles[idx][0], part_levels[idx]))
         part_offsets.append(current_time_offset)
         for s in p_segs:
             raw_segments.append({
@@ -244,8 +249,6 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
     _write_progress(folder, "aligning_speakers", "Aligning speakers and audio tracks...", percent=45)
 
     # 2. Align speakers from Accessibility timeline
-    # Each audio part has its own tracks and tile timeline, on its own clock.
-    part_tiles = [read_tiles(folder, pfile, idx + 1) for idx, pfile in enumerate(part_files)]
     ax_participants = load_ax_participants(folder / "participants.json")
     other_participant_name = resolve_other_participant_name(ax_participants)
     assigned_speakers = set()
@@ -269,7 +272,8 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         part = seg.get("part", 0)
         part_start, part_end = start_sec - part_offsets[part], end_sec - part_offsets[part]
         tiles, everyone_seen = part_tiles[part]
-        track_guess = guess_speaker_from_tracks(part_files[part], part_start, part_end)
+        track_guess = (side_of(part_sides[part], part_start, part_end) if part_sides[part]
+                       else guess_speaker_from_tracks(part_files[part], part_start, part_end))
         spk_name, spk_source = attribute_speaker(part_start, part_end, tiles, track_guess,
                                                  other_participant_name if everyone_seen else None)
         spk_name = spk_name or db.get_setting("pending_self_name") or "You"

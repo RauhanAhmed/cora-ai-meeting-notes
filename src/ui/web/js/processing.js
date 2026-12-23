@@ -98,7 +98,7 @@ async function loadProcessingControls(hostId, { manual = false, embedded = false
     <details ${manual ? 'open' : ''}><summary>Models and engine overrides</summary>
     ${field('transcription','Transcription',option('local','On this Mac · Whisper',pref.transcription)+option('gemini','Cloud · Google Gemini',pref.transcription)+option('openai_compatible','Cloud · OpenAI-compatible (notes provider endpoint)',pref.transcription))}
     ${field('provider','Notes provider',[['local_mlx','On this Mac'],['gemini','Google Gemini'],['openai','OpenAI'],['anthropic','Anthropic'],['openrouter','OpenRouter'],['groq','Groq'],['ollama','Ollama (this Mac)'],['lmstudio','LM Studio (this Mac)'],['custom','Custom endpoint']].map(([id,name])=>option(id,name,pref.provider)).join(''))}
-    <label>Notes model (blank uses configured default)<input class="auth-input" data-processing="model" value="${esc(pref.model)}" placeholder="MLX repo/path or cloud model ID"></label>
+    <label>Notes model (blank uses configured default)<input class="auth-input" data-processing="model" value="${esc(pref.model)}" placeholder="Model repo/path or cloud model ID"></label>
     <button type="button" class="button secondary small" data-processing-credentials>Configure Google credentials</button>
     <p class="muted">Add keys and local endpoints in Settings → Where models run. Gemini credentials are required for Gemini transcription. Thorough uses your selected MLX model; it does not download a larger model automatically.</p>
     </details>

@@ -1,7 +1,30 @@
 # Transcription engines
 
-Cora transcribes on your Mac by default (MLX Whisper, e.g. Tara). For Hindi-English meetings where you want
+Cora transcribes on your Mac by default (see [On this Mac](#on-this-mac)). For Hindi-English meetings where you want
 the best accuracy, you can switch one setting to use Google Gemini instead.
+
+## On this Mac
+
+These run on Apple Silicon and Intel through [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp).
+Pick one under **Settings > Processing & models**; the language is detected.
+
+| Model | Download | English error | Hindi error | Mixed Hindi-English calls | Speed on Intel |
+|---|---|---|---|---|---|
+| **Nemotron 3.5 0.6B** (default) | 0.50 GB | 8.2% | 14.9% | 51% | 7x real time |
+| Cohere Transcribe 2 Nano | 0.33 GB | 4.2% | no Hindi | 81% | 12x |
+| Qwen3-ASR 0.6B | 0.59 GB | 4.2%* | 12.7%* | 56% | 2x |
+| Whisper large-v3 turbo | 0.54 GB | 4.4%* | 18.9%* | 80% | about 1.5x |
+
+English and Hindi: word error rate on 40 FLEURS clips each (6-core Intel Mac, 4-bit models); `*` is the
+figure published for the model, not measured here. Mixed calls: words that differ from a cloud model's transcript
+of the same 257 seconds of real meetings, ignoring spelling. That transcript has errors of its own, so use the
+column to rank models, not as an error rate.
+
+Cora cuts the audio where the speaker changes before it transcribes, so with any of these models a line
+holds one voice. Mixed Hindi-English stays the hardest case for every small model:
+on Apple Silicon, Whisper Turbo Hinglish (1.6 GB, MLX) is tuned for it, and Gemini below is the most accurate.
+
+An update never switches or re-downloads a speech model you already use.
 
 ## Using Gemini
 

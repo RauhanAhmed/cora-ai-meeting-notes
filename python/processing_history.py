@@ -8,7 +8,7 @@ import sqlite3
 
 import ai_trace
 
-LOCAL_PROVIDERS = {'mlx', 'ctranslate2', 'llama_cpp', 'local_mlx', 'apple_vision', 'local'}
+LOCAL_PROVIDERS = {'mlx', 'transcribe_cpp', 'llama_cpp', 'local_mlx', 'apple_vision', 'local'}
 SPAN_FIELDS = ('id', 'run_id', 'parent_id', 'kind', 'name', 'provider', 'model', 'model_revision',
                'started_at', 'duration_s', 'status', 'input_tokens', 'output_tokens',
                'prompt_tps', 'generation_tps', 'tokens_per_s', 'audio_s', 'rtf', 'peak_memory_mb')

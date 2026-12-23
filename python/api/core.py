@@ -169,11 +169,11 @@ def available_models() -> dict[str, Any]:
             "already_downloaded": True,
             "tradeoff": model.get("tradeoff", "Local model configured in config.json (local_whisper_models)."),
         }
-        for model in local_meeting_pipeline.local_whisper_models() if local_engine.runs_here(str(model["path"]))
+        for model in local_meeting_pipeline.local_whisper_models() if local_engine.speech_runs_here(str(model["path"]))
     ]
-    if local_engine.backend() == local_engine.CPU:
-        return _models_payload(whisper_options + [{**m, "already_downloaded": _hf_cache_has(m["id"])}
-                                                  for m in local_engine.CPU_WHISPER_MODELS], config.resolve_llm_model())
+    whisper_options += [{**m, "already_downloaded": _hf_cache_has(m["id"])} for m in local_engine.COMPACT]
+    if local_engine.backend() == local_engine.CPU:  # the rest are MLX
+        return _models_payload(whisper_options, config.resolve_llm_model())
     whisper_options.append({
         "id": "mlx-community/whisper-small-mlx",
         "label": "Public Whisper (small)",
@@ -188,7 +188,7 @@ def available_models() -> dict[str, Any]:
     })
     whisper_options.append({
         "id": "mayank-dubey-ai/tara-mlx",
-        "label": "Tara (public fine-tune, recommended)",
+        "label": "Tara (public fine-tune, best for Hinglish)",
         "already_downloaded": _hf_cache_has("mayank-dubey-ai/tara-mlx"),
         "tradeoff": "Full Whisper-large-v3 decoder (32 layers) fine-tuned on Hindi-English speech — the most accurate and loop-resistant option, at the cost of slower transcription than the turbo fine-tune above. See docs/RESEARCH.md on decoder depth.",
     })

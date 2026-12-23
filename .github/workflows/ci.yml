@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   lint-test:
-    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15-intel]  # Apple Silicon, Intel
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -19,6 +23,14 @@ jobs:
           node-version: 22
           cache: npm
       - run: uv sync --frozen --group dev
+        if: runner.arch == 'ARM64'
+      # cryptography has no Intel wheel: built against our own OpenSSL, as in scripts/bootstrap.sh.
+      - name: uv sync (Intel)
+        if: runner.arch == 'X64'
+        run: |
+          command -v cargo >/dev/null || brew install rust
+          ./scripts/build-openssl.sh
+          OPENSSL_DIR="$PWD/build/x64/openssl" OPENSSL_STATIC=1 uv sync --frozen --group dev
       - run: npm ci
       - name: Lint
         run: |
@@ -29,7 +41,9 @@ jobs:
       - name: Build native helpers
         run: make build-native
       - name: Test
-        run: uv run pytest -m "not mlx"
+        run: |
+          uv run pytest -m "not mlx"
+          npm run --silent test:js
 
   secrets:
     runs-on: ubuntu-latest

@@ -150,10 +150,12 @@ async function refreshPermissionStatus(){
   }
 }
 // macOS asks for each missing permission in turn; the pills follow along.
+let permissionTimer = null;
 async function askForPermissions(){
   refreshPermissionStatus();
-  const timer = setInterval(() => {
-    if(ONBOARDING_STEPS[onboardingStepIndex] !== 'permissions') return clearInterval(timer);
+  clearInterval(permissionTimer);
+  permissionTimer = setInterval(() => {
+    if(ONBOARDING_STEPS[onboardingStepIndex] !== 'permissions') return clearInterval(permissionTimer);
     refreshPermissionStatus();
   }, 2000);
   try{ await window.electronAPI?.requestPermissions?.(); }catch{ /* the buttons below still work */ }

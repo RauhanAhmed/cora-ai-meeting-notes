@@ -143,16 +143,120 @@ def settle_timeline(timeline: list[dict[str, Any]], mic: list[float], call: list
     return turns, everyone
 
 
-def read_tiles(folder: Path, audio_path: Path, part: int = 1) -> tuple[list[dict[str, Any]], bool]:
+def both_track_levels(audio_path: Path) -> list[list[float]]:
+    """[mic, call] loudness of a Recording Cora captured; [] for anything else."""
+    levels = [track_levels(audio_path, i) for i in (0, 1)] if audio_stream_count(audio_path) == 2 else []
+    return levels if all(levels) else []
+
+
+def read_tiles(folder: Path, audio_path: Path, part: int = 1,
+               levels: Optional[list[list[float]]] = None) -> tuple[list[dict[str, Any]], bool]:
     """settle_timeline for one audio part. An import has a single track to
     compare with nothing, so its long marks are dropped unchecked."""
     timeline = load_accessibility_timeline(folder, part)
     if not timeline:
         return [], True
-    levels = [track_levels(audio_path, i) for i in (0, 1)] if audio_stream_count(audio_path) == 2 else []
-    if not all(levels) or not levels:
+    levels = both_track_levels(audio_path) if levels is None else levels
+    if not levels:
         return [t for t in timeline if t.get("end_sec", 0.0) - t.get("start_sec", 0.0) <= STUCK_MARK_SECONDS], True
     return settle_timeline(timeline, *levels)
+
+
+MIN_TURN_S = 1.0     # shorter than this is an "mm-hm" or a blink of a tile, not a turn
+BLIP_S = 0.3         # a crackle or a flicker between two tracks
+ECHO_TAIL = 3        # steps the room keeps sounding after the call goes quiet
+CLEAR_DB = 6.0       # one track this much louder than the other says who spoke
+
+
+def track_sides(levels: list[list[float]]) -> list[Optional[str]]:
+    """Who each 0.1 s belongs to by loudness: "me", "call", or None (silence, or
+    both as loud). With the call on loudspeakers the mic hears it too, and its
+    echo outlasts each word, so then the mic only counts once the call has been
+    quiet for a moment. Loudspeakers show as a mic that is loud whenever the call is."""
+    import numpy as np
+    if not levels:
+        return []
+    n = min(map(len, levels))
+    mic, call = (np.array(track[:n]) for track in levels)
+    speaking = call > -45
+    echo = speaking.sum() * _STEP >= 10 and float((mic[speaking] > -45).mean()) >= 0.6
+    if echo:
+        recent = np.max([np.r_[np.full(back, -100.0), call[:n - back]] for back in range(ECHO_TAIL + 1)], axis=0) if n > ECHO_TAIL else call
+        me, them = (mic > -45) & (recent <= -50), call > -50
+    else:
+        me, them = (mic > -50) & (mic >= call + CLEAR_DB), (call > -50) & (call >= mic + CLEAR_DB)
+    return ["me" if m else "call" if c else None for m, c in zip(me, them)]
+
+
+def side_of(sides: list[Optional[str]], start_sec: float, end_sec: float) -> Optional[str]:
+    """guess_speaker_from_tracks for one line, from track_sides."""
+    first = max(0, round(start_sec / _STEP))
+    heard = sides[first:max(first + 1, round(end_sec / _STEP))]
+    me, call = heard.count("me"), heard.count("call")
+    return None if not me + call else "You" if me > call else "Participant"
+
+
+def voice_changes(timeline: list[dict[str, Any]], levels: list[list[float]]) -> list[float]:
+    """The moments (seconds) one person stops and another takes over. The audio
+    is cut there before it is transcribed, so no line holds two voices; a model's
+    own word times can be over a second off, and some models have none.
+
+    track_sides says you or the call; the one lit tile says who on the call, and
+    decides when the tracks do not."""
+    if not levels:
+        return []
+    mic, call = levels
+    n = min(len(mic), len(call))
+    names: list[set[str]] = [set() for _ in range(n)]
+    for turn in timeline:
+        who = "me" if _is_me(turn) else turn.get("speaker_name")
+        for i in range(max(0, round(turn.get("start_sec", 0.0) / _STEP)), min(n, round(turn.get("end_sec", 0.0) / _STEP))):
+            if who:
+                names[i].add(who)
+
+    sides = track_sides(levels)
+
+    def voice(i: int) -> Optional[str]:
+        if sides[i] == "me" or max(mic[i], call[i]) <= -50:
+            return sides[i]
+        lit = names[i] - {"me"} if sides[i] == "call" else names[i]
+        return next(iter(lit)) if len(lit) == 1 else sides[i]
+
+    spans: list[list[Any]] = []  # [voice, first step, last step, steps heard]
+    for i in range(n):
+        who = voice(i)
+        if who is None:
+            continue
+        if spans and spans[-1][0] == who:
+            spans[-1][2] = i
+            spans[-1][3] += 1
+        else:
+            spans.append([who, i, i, 1])
+
+    def settle(spans: list[list[Any]], shortest: float) -> list[list[Any]]:
+        """Drop spans heard for less than `shortest`, joining what they parted."""
+        out: list[list[Any]] = []
+        for who, first, last, heard in spans:
+            previous = out[-1] if out else None
+            if heard * _STEP < shortest - 1e-6:
+                continue
+            # "call" (someone there, no tile lit) goes with any person on the call.
+            if previous and (previous[0] == who or "me" not in (previous[0], who) and "call" in (previous[0], who)):
+                previous[0] = who if previous[0] == "call" else previous[0]
+                previous[2] = last
+                previous[3] += heard
+            else:
+                out.append([who, first, last, heard])
+        return out
+
+    # Blips first: one in the middle of a turn must not make two short halves of it.
+    turns = settle(settle(settle(spans, BLIP_S), MIN_TURN_S / 2), MIN_TURN_S)
+
+    cuts = []
+    for before, after in zip(turns, turns[1:]):
+        around = range(max(0, before[2] - 1), min(n, after[1] + 2))
+        cuts.append(round(min(around, key=lambda i: max(mic[i], call[i])) * _STEP + _STEP / 2, 2))
+    return cuts
 
 
 def load_ax_participants(path: Path) -> list[str]:

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # One-shot setup for a fresh Mac. Safe to re-run.
 set -euo pipefail
+# In a Terminal running under Rosetta, start again as this Mac's own chip.
+[[ "$(sysctl -n sysctl.proc_translated 2>/dev/null)" != 1 ]] || exec arch -arm64 /bin/bash "$0" "$@"
 cd "$(dirname "$0")/.."
 
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }

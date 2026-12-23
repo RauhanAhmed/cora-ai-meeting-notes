@@ -144,3 +144,17 @@ def test_capture_is_driven_only_by_the_electron_recording_session():
                  ("POST", "/api/recording/live-entry"), ("POST", "/api/recording/notes/append"),
                  ("POST", "/api/recording/title")]:
         assert kept in routes, kept
+
+
+def test_the_claude_code_command_survives_a_path_with_spaces(monkeypatch):
+    """The installed app lives in "Cora AI Meeting Notes.app"."""
+    import shlex
+    from pathlib import Path
+    from api.routes import settings
+    root = Path("/Applications/Cora AI Meeting Notes.app/Contents/Resources")
+    monkeypatch.setattr(settings, "PYTHON", root / "python-runtime/bin/python3")
+    monkeypatch.setattr(settings, "ROOT", root)
+    sent = {}
+    settings.get_api_mcp_config(type("Req", (), {"send_json": lambda self, body: sent.update(body)})(), "", {})
+    assert shlex.split(sent["claude_code_command"]) == [
+        "claude", "mcp", "add", "cora", "--", str(root / "python-runtime/bin/python3"), str(root / "python/mcp_server.py")]

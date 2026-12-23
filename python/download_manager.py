@@ -81,8 +81,9 @@ def _report(repo_id: str, started: float, outcome: str) -> None:
     """One model_downloaded Usage event per finished download. The model id
     is a public Hugging Face repo name; no path, no error text."""
     try:
+        from pipeline.local_engine import is_compact
         _record("model_downloaded", {
-            "kind": "whisper" if "whisper" in repo_id.lower() else "text",
+            "kind": "whisper" if "whisper" in repo_id.lower() or is_compact(repo_id) else "text",  # speech or notes
             "model": repo_id,
             "size_mb": round(_downloaded_bytes(repo_id) / 1024**2, 1),
             "seconds": round(time.time() - started, 1),

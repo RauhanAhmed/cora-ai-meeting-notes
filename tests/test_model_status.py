@@ -65,6 +65,7 @@ def test_resolve_whisper_model_falls_back_when_explicit_choice_is_broken(tmp_pat
 
 
 def test_resolve_whisper_model_honors_explicit_hf_repo_choice(monkeypatch):
+    monkeypatch.setattr("pipeline.local_engine.backend", lambda: "mlx")  # an MLX repo never runs on Intel
     monkeypatch.setattr(pcfg.db, "get_setting", lambda key, default=None: "org/some-repo" if key == "whisper_model_choice" else default)
     assert pcfg.resolve_whisper_model() == "org/some-repo"
 

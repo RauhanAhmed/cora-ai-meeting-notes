@@ -9,6 +9,15 @@
 - Call apps light a tile a moment after the voice. Cora measures that delay from each recording's own audio and corrects it.
 - The mic and call tracks now decide whether it was you, and the tiles decide which other person it was. When the call plays through your speakers into the mic, those turns are no longer written as yours if someone else's tile was lit.
 - Two people marked for about the same time stay "Participant" rather than a guess.
+- With the call on loudspeakers, the mic hears the other side too; Cora now recognises that echo instead of writing their words as yours.
+- On-device transcription cuts the audio where the speaker changes, so one line no longer holds two people's words. Interjections under a second stay in the line around them.
+- **Intel Macs.** Cora runs on Intel as well as Apple Silicon, from the same install command, with its own download and its own updates. Speech and notes both run on the Mac. See docs/INTEL.md for what differs.
+- **Smaller, multilingual speech models** on both chips: Nemotron 3.5 (new default, 0.5 GB, about 30 languages including Hindi), Cohere Transcribe 2 Nano, Qwen3-ASR 0.6B and Whisper large-v3 turbo. A model you already use is kept.
+- **Permissions are asked for, not looked for.** Cora asks for Microphone, Screen Recording and Accessibility one after the other and carries on as soon as each is granted.
+- Running Cora no longer changes files inside the app, which could make macOS forget its permissions.
+- Export has its own button at the top of a meeting.
+- MCP: the Claude Code setup command works for an app in a folder with spaces, and a tool that cannot answer says why.
+- `npm test` works on Node 22 and newer.
 
 ## 1.0.1 — 2026-11-26
 

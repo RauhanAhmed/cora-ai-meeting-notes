@@ -3,7 +3,9 @@ SWIFTC ?= swiftc
 # Deployment target must match LSMinimumSystemVersion in package.json: without it swiftc links
 # against the build Mac's OS and the helper aborts at load on any older macOS (dyld "Symbol not found").
 MACOS_MIN ?= 14.0
-SWIFT_ARCH ?= $(shell uname -m)
+# The Mac's chip, not the shell's: a Terminal under Rosetta says x86_64.
+SWIFT_ARCH ?= $(shell [ "$$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] && echo arm64 || uname -m)
+ARCH_STAMP := build/.helpers-$(SWIFT_ARCH)
 SWIFT_FLAGS ?= -O -target $(SWIFT_ARCH)-apple-macos$(MACOS_MIN)
 NATIVE := capture/dual-capture capture/live-engine capture/mic-watch capture/speaker-watch bin/mac-ocr
 
@@ -24,8 +26,12 @@ capture/SpeakerWatcher.swift: capture/live-call-snippet.js scripts/gen-live-call
 	node scripts/gen-live-call-snippet.js
 bin/mac-ocr: bin/mac_ocr.swift
 
-$(NATIVE):
-	$(SWIFTC) $(SWIFT_FLAGS) -o $@ $<
+# Rebuild the helpers when they were last built for the other chip.
+$(ARCH_STAMP):
+	@mkdir -p build && rm -f build/.helpers-* && touch $@
+
+$(NATIVE): $(ARCH_STAMP)
+	$(SWIFTC) $(SWIFT_FLAGS) -o $@ $(filter %.swift,$^)
 	codesign --force --sign - $@
 
 dev: build-native

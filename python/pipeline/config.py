@@ -21,7 +21,7 @@ CONFIG_PATH = paths.CONFIG_PATH
 # public stock model — so a fresh OSS install has a working local model with
 # zero manual setup, rather than only working for whoever trained the
 # personal checkpoint.
-PUBLIC_WHISPER_FALLBACK = local_engine.WHISPER_DEFAULT[local_engine.backend()]
+PUBLIC_WHISPER_FALLBACK = local_engine.SPEECH_DEFAULT
 
 
 def _config() -> dict[str, Any]:
@@ -44,7 +44,7 @@ def _dir_has_weights(model_dir: Path) -> bool:
     recording failed with an opaque "[load_npz] ... not a zip file" error
     until the whole app was restarted onto a different choice.
     """
-    for pattern in ("weights.safetensors", "weights.npz", "*.safetensors", "model.bin", "*.gguf"):
+    for pattern in ("weights.safetensors", "weights.npz", "*.safetensors", "*.gguf"):
         for f in model_dir.glob(pattern):
             if f.is_file() and f.stat().st_size > 0:
                 return True
@@ -91,7 +91,7 @@ def whisper_model_status() -> dict[str, Any]:
 def resolve_llm_model() -> str:
     """The local notes model: the saved choice when this Mac can run it."""
     chosen = str(db.get_setting("liquid_model", "") or "")
-    return chosen if chosen and local_engine.runs_here(chosen) else LOCAL_LLM_MODEL_DEFAULT
+    return chosen if chosen and local_engine.llm_runs_here(chosen) else LOCAL_LLM_MODEL_DEFAULT
 
 
 def llm_model_status() -> dict[str, Any]:
@@ -131,16 +131,22 @@ def resolve_whisper_model() -> str:
     # given; an explicit *local* choice whose weights have since gone
     # missing falls through instead of repeating the same failure forever.
     chosen = db.get_setting("whisper_model_choice")
-    if chosen and local_engine.runs_here(str(chosen)):
+    if chosen and local_engine.speech_runs_here(str(chosen)):
         chosen_path = Path(str(chosen)).expanduser()
         if not chosen_path.is_dir() or _dir_has_weights(chosen_path):
             return chosen
         print(f"[Local MLX] Configured whisper_model_choice {chosen!r} has no weights; falling back.", flush=True)
     for model in local_whisper_models():
-        if local_engine.runs_here(str(model["path"])):
+        if local_engine.speech_runs_here(str(model["path"])):
             return str(model["path"])
     configured = _config().get("whisper_model")
-    return configured if configured and local_engine.runs_here(configured) else PUBLIC_WHISPER_FALLBACK
+    if configured and local_engine.speech_runs_here(configured):
+        return configured
+    # Someone already on the earlier default keeps it: no surprise download on an update.
+    earlier = local_engine.MLX_WHISPER_FALLBACK
+    if local_engine.speech_runs_here(earlier) and model_ready(earlier) and not model_ready(PUBLIC_WHISPER_FALLBACK):
+        return earlier
+    return PUBLIC_WHISPER_FALLBACK
 
 
 LOCAL_LLM_MODEL_DEFAULT = local_engine.LLM_DEFAULT[local_engine.backend()]

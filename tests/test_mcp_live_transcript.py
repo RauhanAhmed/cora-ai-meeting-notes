@@ -76,3 +76,9 @@ def test_registered_on_the_mcp_server_next_to_the_other_reads():
     write(key, "Through the protocol.")
     result = asyncio.run(mcp_server.mcp.call_tool("cora_get_live_transcript", {"recording_id": key}))
     assert "Through the protocol." in json.dumps(result, default=str)
+
+
+def test_the_client_is_told_why_a_tool_could_not_answer():
+    from mcp.server.mcpserver.exceptions import ToolError
+    with pytest.raises(ToolError, match="Recording not found"):
+        mcp_server.cora_get_recording("nope")

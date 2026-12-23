@@ -42,6 +42,14 @@ def _recording_folder(recording_id: str) -> Optional[Path]:
         return None
     return candidate
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+
+
+class Unavailable(ToolError, ValueError):
+    """What was asked for does not exist, in words the AI client gets to read
+    (the library replaces any other exception's text with "Error executing tool")."""
+
+
 
 mcp = MCPServer(
     name="cora",
@@ -129,13 +137,13 @@ def cora_get_live_transcript(recording_id: str = "", since_cursor: str = "") -> 
     import live_transcript
     rec_id = (recording_id or "").strip() or _active_recording_id()
     if not rec_id:
-        raise ValueError("No meeting is being recorded right now; pass a recording_id.")
+        raise Unavailable("No meeting is being recorded right now; pass a recording_id.")
     if not re.fullmatch(r"[A-Za-z0-9._-]+", rec_id):
-        raise ValueError(f"Recording not found: {rec_id}")
+        raise Unavailable(f"Recording not found: {rec_id}")
     rec = db.get_recording(rec_id) or db.get_recording_by_live_id(rec_id)
     path = live_transcript.path_for(rec_id)
     if not rec and path is None:
-        raise ValueError(f"Recording not found: {rec_id}")
+        raise Unavailable(f"Recording not found: {rec_id}")
     # A cursor is "<recording id>@<byte offset>"; one from another recording starts over.
     since = 0
     cursor_id, _, offset = (since_cursor or "").rpartition("@")
@@ -287,7 +295,7 @@ def cora_get_recording(recording_id: str) -> dict[str, Any]:
     """
     rec = db.get_recording(recording_id)
     if not rec:
-        raise ValueError(f"Recording not found: {recording_id}")
+        raise Unavailable(f"Recording not found: {recording_id}")
 
     diarization = rec.get("diarization") or {}
     coaching = rec.get("coaching") or {}
@@ -366,7 +374,7 @@ def cora_get_notes(recording_id: str) -> str:
     """
     rec = db.get_recording(recording_id)
     if not rec:
-        raise ValueError(f"Recording not found: {recording_id}")
+        raise Unavailable(f"Recording not found: {recording_id}")
     return rec.get("notes") or ""
 
 
@@ -383,7 +391,7 @@ def cora_get_enhanced_notes(recording_id: str) -> str:
     """
     folder = _recording_folder(recording_id)
     if not folder:
-        raise ValueError(f"Recording not found: {recording_id}")
+        raise Unavailable(f"Recording not found: {recording_id}")
     notes_path = folder / "enhanced_notes.md"
     if not notes_path.exists():
         return "No enhanced notes generated yet for this recording."
@@ -403,10 +411,10 @@ def cora_get_summary(recording_id: str, format: str = "executive") -> dict[str, 
     """
     rec = db.get_recording(recording_id)
     if not rec:
-        raise ValueError(f"Recording not found: {recording_id}")
+        raise Unavailable(f"Recording not found: {recording_id}")
     summary = (rec.get("summaries") or {}).get(format)
     if not summary:
-        raise ValueError(f"No '{format}' summary has been generated yet for {recording_id}.")
+        raise Unavailable(f"No '{format}' summary has been generated yet for {recording_id}.")
     return summary
 
 
@@ -420,7 +428,7 @@ def cora_get_transcript(recording_id: str, format: str = "markdown") -> str:
     """
     rec = db.get_recording(recording_id)
     if not rec:
-        raise ValueError(f"Recording not found: {recording_id}")
+        raise Unavailable(f"Recording not found: {recording_id}")
 
     diarization = rec.get("diarization") or {}
     segments = diarization.get("segments") or []
@@ -473,11 +481,11 @@ def cora_get_coaching_report(recording_id: str) -> dict[str, Any]:
     """
     rec = db.get_recording(recording_id)
     if not rec:
-        raise ValueError(f"Recording not found: {recording_id}")
+        raise Unavailable(f"Recording not found: {recording_id}")
 
     coaching = rec.get("coaching") or {}
     if not coaching or not coaching.get("executive_assessment"):
-        raise ValueError(f"Recording {recording_id} has not been coached yet.")
+        raise Unavailable(f"Recording {recording_id} has not been coached yet.")
 
     return {
         "recording_id": recording_id,
@@ -596,7 +604,7 @@ def cora_get_person(person_id: str) -> dict[str, Any]:
     """
     person = db.get_person(person_id)
     if not person:
-        raise ValueError(f"Person not found: {person_id}")
+        raise Unavailable(f"Person not found: {person_id}")
 
     recs = db.get_person_recordings(person_id)
     return {

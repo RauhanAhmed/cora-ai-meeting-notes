@@ -12,7 +12,7 @@ downloaded, else kept as a gap; every segment carries `engine` ("gemini",
 "openai_compatible", "local" or "gap"), so the substitution is never quiet.
 
 Engines:
-  local              on-device Whisper in pause-bounded chunks (MLX; CTranslate2 on Intel)
+  local              on-device model in pause-bounded chunks (local_engine.py)
   gemini             Gemini audio, multi-minute windows (pipeline/gemini_asr.py)
   openai_compatible  POST {base_url}/audio/transcriptions on the profile's
                      OpenAI-compatible endpoint (OpenAI, Groq, a local server)
@@ -23,7 +23,7 @@ import os
 import shutil
 import time
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence
 
 import ai_trace
 import policy
@@ -52,7 +52,7 @@ class Transcriber:
 
     def transcribe(self, audio_path: Path, *, prompt: str = "", context: Any = None,
                    prompt_for: Optional[Callable[[float, float], str]] = None, offset: float = 0.0,
-                   keep_audio_in: Optional[Path] = None) -> tuple[Segments, float, float]:
+                   keep_audio_in: Optional[Path] = None, cuts: Sequence[float] = ()) -> tuple[Segments, float, float]:
         """Transcribe one audio file. Returns (segments on the file's own
         timeline, audio duration, seconds of speech).
 
@@ -61,6 +61,8 @@ class Transcriber:
         offset: this file's start within the whole recording (context lookups).
         keep_audio_in: folder that gets audio_transcribed.* (the silence-
         stripped audio the model heard), when audio is retained.
+        cuts: where the speaker changes (speakers.voice_changes); on-device
+        models never get two voices in one clip.
 
         Dead air is dropped before transcription: a long unbroken pass over
         true silence is exactly when Whisper's decoder hallucinates repeated
@@ -79,7 +81,7 @@ class Transcriber:
         t0 = time.time()
         try:
             segments = self._adapter.segments(mixed, speech, dict(prompt=prompt, prompt_for=prompt_for, context=context,
-                                                                 offset=offset, trimmed=trimmed, mapping=mapping))
+                                                                 offset=offset, trimmed=trimmed, mapping=mapping, cuts=cuts))
         finally:
             if mixed != audio_path:
                 mixed.unlink(missing_ok=True)
@@ -146,7 +148,7 @@ class MlxWhisper:
         from .audio import _to_original_time
         from .transcribe import _transcribe_chunks, transcribe_local_mlx
         try:
-            return _transcribe_chunks(audio, speech, hints["prompt"], hints["prompt_for"])
+            return _transcribe_chunks(audio, speech, hints["prompt"], hints["prompt_for"], hints.get("cuts", ()))
         except Exception as exc:
             print(f"[Local MLX] Chunked transcription failed, using single pass: {exc}", flush=True)
         result = transcribe_local_mlx(hints["trimmed"], prompt=hints["prompt"])
@@ -162,13 +164,14 @@ def local_fallback(speech: list[tuple[float, float]], hints: dict[str, Any]
     segments in absolute times. None when no local model is downloaded (team
     builds on Gemini ship none) or the engine isn't installed."""
     from . import config, local_engine
-    if not (local_engine.installed() and config.model_ready(config.resolve_whisper_model())):
+    model_id = config.resolve_whisper_model()
+    if not (local_engine.installed(model_id) and config.model_ready(model_id)):
         return None
 
     def fallback(audio: Path, start: float, end: float) -> Segments:
         from . import transcribe
         inside = [(max(a, start), min(b, end)) for a, b in speech if b > start and a < end]
-        return transcribe._transcribe_chunks(audio, inside, hints["prompt"], hints["prompt_for"])
+        return transcribe._transcribe_chunks(audio, inside, hints["prompt"], hints["prompt_for"], hints.get("cuts", ()))
     return fallback
 
 

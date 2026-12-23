@@ -237,7 +237,8 @@ function liveBar(r){
 function drawMeeting(){
   const r = mt.record; const host = $('#page'); if(!r || !host) return;
   setCrumb([{ label: 'Home', go: 'home', params: { folder: '' } }, ...(r.folder_id && folderName(r.folder_id) ? [{ label: folderName(r.folder_id), go: 'home', params: { folder: r.folder_id } }] : []), { label: r.title || 'Untitled meeting' }]);
-  $('#topActions').innerHTML = '<button type="button" class="ib" id="meetingMenu" data-open-menu aria-haspopup="menu" aria-label="More actions" title="More actions">⋯</button>';
+  $('#topActions').innerHTML = (PENDING.has(r.analysis_stage) ? '' : '<button type="button" class="btn sm" data-open-menu="export" aria-haspopup="menu">Export</button> ')
+    + '<button type="button" class="ib" id="meetingMenu" data-open-menu aria-haspopup="menu" aria-label="More actions" title="More actions">⋯</button>';
   host.innerHTML = `<article class="doc">
     <h1 class="title" id="meetingTitle" contenteditable="true" role="textbox" aria-label="Meeting title" spellcheck="false">${esc(r.title || '')}</h1>
     ${propertyRows(r)}${liveBar(r)}
@@ -336,13 +337,14 @@ async function editItem(id, body){
 }
 
 // ---- ⋯ menu ----
+const EXPORT_ITEMS = [['export', 'Export notes (.md)'], ['export-transcript', 'Export notes + transcript (.md)'], ['copy-notes', 'Copy notes']];
 function meetingMenuItems(){
   const r = mt.record; if(!r) return [];
   const pending = PENDING.has(r.analysis_stage);
   const excluded = !!r.metadata?.plugins_excluded;
   return [
     ['rename', 'Rename'],
-    ...(pending ? [] : [['copy-id', 'Copy meeting ID'], ['export', 'Export notes (.md)'], ['export-transcript', 'Export notes + transcript (.md)'], ['copy-notes', 'Copy notes']]),
+    ...(pending ? [] : [['copy-id', 'Copy meeting ID'], ...EXPORT_ITEMS]),
     ['hr'],
     ...(pending ? [] : [['resummarize', 'Re-summarize…'], ['continue', 'Add to this meeting (record more)']]),
     ['key-phrases', 'Improve transcript spelling…'],
@@ -354,10 +356,11 @@ function meetingMenuItems(){
 }
 function openMeetingMenu(button){
   closeMenus();
+  const exporting = button.dataset.openMenu === 'export';
   const menu = document.createElement('div');
   menu.className = 'menu'; menu.setAttribute('role', 'menu'); menu.style.right = '16px'; menu.style.top = '42px';
-  const plugin = surfacesOf(mt.rows, 'recording.menu').map(c => `<button type="button" role="menuitem" ${actionAttrs(c)}>${surfaceMark(c)} ${esc(c.label)}</button>`).join('');
-  menu.innerHTML = meetingMenuItems().map(([id, label]) => id === 'hr' ? '<hr>' : `<button type="button" role="menuitem" data-meeting-cmd="${id}">${esc(label)}</button>`).join('') + (plugin ? `<hr>${plugin}` : '');
+  const plugin = (exporting ? [] : surfacesOf(mt.rows, 'recording.menu')).map(c => `<button type="button" role="menuitem" ${actionAttrs(c)}>${surfaceMark(c)} ${esc(c.label)}</button>`).join('');
+  menu.innerHTML = (exporting ? EXPORT_ITEMS : meetingMenuItems()).map(([id, label]) => id === 'hr' ? '<hr>' : `<button type="button" role="menuitem" data-meeting-cmd="${id}">${esc(label)}</button>`).join('') + (plugin ? `<hr>${plugin}` : '');
   button.parentElement.appendChild(menu);
   pushOverlay(closeMenus);
   menu.querySelector('button')?.focus();

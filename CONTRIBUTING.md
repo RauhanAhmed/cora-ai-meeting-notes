@@ -2,11 +2,11 @@
 
 Thanks for helping! Cora is a local-first macOS app, so every change should keep two promises:
 **meeting data stays on the user's Mac unless they explicitly opt in**, and **the app keeps working
-offline on Apple Silicon**.
+offline, on Apple Silicon and on Intel**.
 
 ## Getting set up
 
-You need macOS 14+ on Apple Silicon, the Xcode Command Line Tools and Homebrew.
+You need macOS 14+ (Apple Silicon or Intel, see [docs/INTEL.md](docs/INTEL.md)), the Xcode Command Line Tools and Homebrew.
 
 ```bash
 make setup   # locked Python + Node deps, Swift helpers, git hooks

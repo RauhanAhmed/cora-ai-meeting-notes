@@ -108,3 +108,55 @@ def test_aligned_turns_move_onto_the_voice(monkeypatch, tmp_path):
     assert speakers.read_tiles(tmp_path, tmp_path) == ([], True)              # part 1 has no timeline here
     monkeypatch.setattr(speakers, "audio_stream_count", lambda p: 1)          # an import has no call track
     assert speakers.read_tiles(tmp_path, tmp_path, 2)[0] == tiles
+
+
+QUIET, LOUD = -80.0, -20.0
+
+
+def track(*runs):
+    """(level, seconds) runs as one loudness value per 0.1 s."""
+    return [level for level, seconds in runs for _ in range(round(seconds * 10))]
+
+
+def test_audio_is_cut_where_you_and_the_call_take_turns():
+    mic = track((LOUD, 3), (QUIET, 0.4), (QUIET, 3))
+    call = track((QUIET, 3), (QUIET, 0.4), (LOUD, 3))
+    [cut] = speakers.voice_changes([], [mic, call])
+    assert 3.0 <= cut <= 3.4
+
+
+def test_two_people_on_the_call_are_cut_by_their_tiles():
+    tiles = [turn("Meera Iyer", 0, 3), turn("Ravi Kumar", 3.1, 6)]
+    [cut] = speakers.voice_changes(tiles, [track((QUIET, 6)), track((LOUD, 2.9), (QUIET, 0.2), (LOUD, 2.9))])
+    assert 2.9 <= cut <= 3.1
+
+
+def test_an_mm_hm_or_an_unlit_moment_is_not_a_change():
+    mic = track((QUIET, 2), (LOUD, 0.5), (QUIET, 3.5))
+    call = track((LOUD, 2), (QUIET, 0.5), (LOUD, 3.5))
+    assert speakers.voice_changes([turn("Meera Iyer", 0, 4)], [mic, call]) == []
+    assert speakers.voice_changes([], []) == []
+
+
+def test_the_call_leaking_into_the_mic_is_left_to_the_tiles():
+    """Both tracks about as loud: whichever is a hair louder says nothing."""
+    mic = [-20.0 + (i % 2) for i in range(60)]
+    call = [-20.0 + ((i + 1) % 2) for i in range(60)]
+    assert speakers.voice_changes([], [mic, call]) == []
+    assert len(speakers.voice_changes([turn("Meera Iyer", 0, 3), turn("Asha Verma", 3, 6)], [mic, call])) == 1
+
+
+def test_the_call_on_loudspeakers_is_not_you():
+    """The mic hears the call louder than the call track, and a moment longer."""
+    call = track((LOUD, 12), (-100.0, 5))
+    mic = track((-10.0, 12.3), (QUIET, 0.7), (LOUD, 4))
+    sides = speakers.track_sides([mic, call])
+    assert speakers.side_of(sides, 0, 12) == "Participant" and "me" not in sides[:123]
+    assert speakers.side_of(sides, 13, 17) == "You"
+    assert speakers.side_of(sides, 12.4, 12.9) is None
+    assert len(speakers.voice_changes([], [mic, call])) == 1
+
+
+def test_talking_over_the_call_with_headphones_is_you():
+    sides = speakers.track_sides([track((QUIET, 12), (-15.0, 3)), track((LOUD, 12), (-40.0, 3))])
+    assert (speakers.side_of(sides, 0, 12), speakers.side_of(sides, 12, 15)) == ("Participant", "You")

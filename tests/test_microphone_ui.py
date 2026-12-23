@@ -71,7 +71,7 @@ const panels = ['profile', 'recording'].map(panel => {
   const el = node('panel:'+panel); el.dataset.settingsContent = panel; el.hidden = panel !== 'profile'; return el;
 });
 let permission = 'not-determined';
-const context = vm.createContext({console, setTimeout, Promise, JSON,
+const context = vm.createContext({console, setTimeout, setInterval: () => 0, clearInterval(){}, Promise, JSON,
   $: node, $$: q => q === '.settings-nav-item' ? navTabs : q === '.settings-panel' ? panels : q === '[data-onboarding-next]' ? [node(q)] : [],
   esc: v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
   toast: (m, e) => toasts.push(m), api,
