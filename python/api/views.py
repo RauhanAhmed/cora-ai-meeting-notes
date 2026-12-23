@@ -26,6 +26,7 @@ API_TOKEN_FILE = paths.API_TOKEN_FILE
 sys.path.insert(0, str(ROOT))
 import db  # noqa: E402
 from participants import clean_and_validate_participant  # noqa: E402
+import active_runs  # noqa: E402
 import credentials  # noqa: E402
 import plugin_host  # noqa: E402
 import recording_stage  # noqa: E402
@@ -350,6 +351,8 @@ def recording_item(folder: Path | dict, detailed: bool = False, *,
     segments = diarization.get("segments", [])
     duration = max((timestamp_seconds(segment.get("end", "")) for segment in segments), default=0)
     stage = recording_stage.stage(rec_data)
+    if stage in ("needs_diarization", "failed") and active_runs.is_running(folder.name):
+        stage = "processing"  # archived already, and a run is on it (or next in line)
     languages = [segment.get("language") for segment in segments if segment.get("language")]
     plugin_data = plugin_host.payloads(rec_data)
     arch_info = metadata.get("archetype") or {}

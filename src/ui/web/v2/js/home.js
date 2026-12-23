@@ -168,6 +168,7 @@ addEventListener('change', event => {
 // shows progress meanwhile from the polled meeting list.
 function retryProcessing(id){
   trackAction('retry');
+  toast('Processing started. You can keep working.');
   api('/api/process-recording', { method: 'POST', body: JSON.stringify({ id }) })
     .then(() => toast('Processing finished.'))
     .catch(error => toast(error.message, true))

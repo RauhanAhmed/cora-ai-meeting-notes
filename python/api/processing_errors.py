@@ -47,6 +47,7 @@ def _chain(exc: BaseException):
 
 
 def _typed(exc: BaseException) -> errors.ProcessingError | None:
+    import active_runs
     import policy
     import processing
     if isinstance(exc, errors.ProcessingError):
@@ -54,6 +55,10 @@ def _typed(exc: BaseException) -> errors.ProcessingError | None:
     if isinstance(exc, policy.LockdownError):
         err = errors.ProcessingError("Cloud processing is disabled by enterprise lockdown. Use an on-device model.")
         err.code, err.retryable = "lockdown", False
+        return err
+    if isinstance(exc, active_runs.AlreadyProcessing):
+        err = errors.ProcessingError("This meeting is already being processed.")
+        err.code, err.retryable = "busy", True
         return err
     if isinstance(exc, processing.ProcessingBusyError):
         err = errors.ProcessingError("Another processing job is running; this one will be retried when it finishes.")

@@ -218,6 +218,10 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
             def prompt_for(start: float, end: float, offset: float = current_time_offset) -> str:
                 chunk_prompt = context.prompt(start + offset, end + offset)
                 context.record(start + offset, end + offset, chunk_prompt)
+                length = len(part_levels[idx][0]) / 10 if part_levels[idx] else 0  # levels are 0.1 s steps
+                if length:  # asked before each clip: the only sign of life in a long local transcription
+                    done = (idx + min(1.0, start / length)) / len(part_files)
+                    _write_progress(folder, "transcribing", f"Transcribing audio{p_label}...", percent=15 + int(done * 30))
                 return chunk_prompt
 
             p_segs, p_dur, p_speech = asr.transcribe(pfile, prompt=prompt, keep_audio_in=(folder if idx == 0 else None),

@@ -353,6 +353,12 @@ def _process_recording(req, path: str, body: dict) -> None:
         folder = safe_folder(rec_id)
     except (ValueError, FileNotFoundError):
         raise NoAudioError() from None
+    import active_runs
+    with active_runs.running(folder.name):  # shown as Processing at once; a second click is refused
+        return _run_processing(req, path, body, folder)
+
+
+def _run_processing(req, path: str, body: dict, folder: Path) -> None:
     engine = str(body.get("engine", "")).lower()
     # The legacy whole-file Gemini diarization runs only on an explicit,
     # per-request ask. The Settings "Transcription engine" choice is handled
@@ -387,7 +393,6 @@ def _process_recording(req, path: str, body: dict) -> None:
         result = gemini_diarize(folder)
         return req.send_json({"ok": True, "recording_id": folder.name, "diarization": result,
                               "speaker_profiles": speaker_profiles(result)})
-
 
 @route("POST", '/api/recording/key-phrase')
 def post_api_recording_key_phrase(req, path: str, body: dict) -> None:
