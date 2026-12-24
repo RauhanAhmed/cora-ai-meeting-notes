@@ -1,4 +1,4 @@
-// Debug builds only: lets the whole-app test look into the pages and main.js, as DevTools does for
+// Debug and `--test` builds only (scripts/build-tauri.sh): lets the whole-app test look into the pages and main.js, as DevTools does for
 // Electron. Off unless CORA_TEST_PORT is set; a release build does not contain it.
 use std::io::{BufRead, BufReader, Read, Write};
 use tauri::Manager;

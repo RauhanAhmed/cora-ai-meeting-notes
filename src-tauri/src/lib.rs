@@ -2,7 +2,7 @@
 // shell and run here by macOS's own JavaScriptCore (jsc); js/electron.js and ui.rs stand in for Electron.
 mod jsc;
 mod mac;
-#[cfg(debug_assertions)]
+#[cfg(any(debug_assertions, feature = "test-door"))]
 mod test_door;
 mod ui;
 
@@ -86,7 +86,7 @@ pub fn run() {
             mac::watch_system();
             mac::start_notifications();
             watch_signals();
-            #[cfg(debug_assertions)]
+            #[cfg(any(debug_assertions, feature = "test-door"))]
             test_door::open();
             let engine = jsc::Engine::start();
             let _ = ui::ENGINE.set(engine.clone());

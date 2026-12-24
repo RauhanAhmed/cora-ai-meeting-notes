@@ -3,13 +3,20 @@
 # signing identity as scripts/build-app.sh, in a Rust shell instead of Electron.
 #
 #   scripts/build-tauri.sh             "Cora Lite" (ai.cora.lite, port 8775, own data), to try beside Cora
-#   scripts/build-tauri.sh --release   Cora itself: same name, bundle id, port and data as the Electron app
+#   scripts/build-tauri.sh --release   Cora itself: same name, bundle id, port and data as the Electron app,
+#                                      and its download (.dmg, .sha256) under the names the updater looks for
+#   scripts/build-tauri.sh --test      Cora Lite with the whole-app test's way in (src-tauri/src/test_door.rs)
 #
 # Needs what build-app.sh leaves in build/<arch>: run that once first, or point CORA_BUILD_DIR at it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-NAME="Cora Lite"; ID=ai.cora.lite
-[[ "${1:-}" != --release ]] || { NAME="Cora AI Meeting Notes"; ID=ai.cora.desktop; }
+NAME="Cora Lite"; ID=ai.cora.lite; FEATURES=tauri/custom-protocol; OUT=dist/tauri
+case "${1:-}" in
+  "") ;;
+  --release) NAME="Cora AI Meeting Notes"; ID=ai.cora.desktop ;;
+  --test) FEATURES="$FEATURES,test-door"; OUT=dist/tauri-test ;;
+  *) echo "unknown option: $1" >&2; exit 1 ;;
+esac
 MACH="$(uname -m)"; ARCH="$([[ "$MACH" == arm64 ]] && echo arm64 || echo x64)"
 BUILD="${CORA_BUILD_DIR:-build}/$ARCH"
 [[ -x "$BUILD/python-runtime/bin/python3" && -x "$BUILD/ffmpeg/bin/ffmpeg" ]] || { echo "no Python runtime or ffmpeg in $BUILD: run scripts/build-app.sh first" >&2; exit 1; }
@@ -20,10 +27,10 @@ say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 say "Building helpers and shell ($MACH)"
 make -B -j4 build-native SWIFT_ARCH="$MACH" >/dev/null
 (cd src-tauri && TAURI_CONFIG="{\"identifier\":\"$ID\",\"productName\":\"$NAME\",\"version\":\"$VERSION\"}" MACOSX_DEPLOYMENT_TARGET="$MIN_OS" \
-  cargo build --release --locked --features tauri/custom-protocol)
+  cargo build --release --locked --features "$FEATURES")
 
 say "Assembling $NAME.app"
-APP="dist/tauri/$NAME.app"; IN="$APP/Contents"; CODE="$IN/Resources/app"
+APP="$OUT/$NAME.app"; IN="$APP/Contents"; CODE="$IN/Resources/app"
 rm -rf "$APP"
 mkdir -p "$IN/MacOS" "$CODE/src-tauri" "$IN/Resources/ffmpeg"
 cp src-tauri/target/release/cora-shell "$IN/MacOS/$NAME"
@@ -53,5 +60,18 @@ find "$IN/Resources" -type f \( -name "*.so" -o -name "*.dylib" -o -perm -u+x \)
   if file -b "$f" | grep -q "Mach-O"; then codesign --force "${SIGN[@]}" "$f" 2>/dev/null || true; fi
 done
 codesign --force "${SIGN[@]}" "$APP"
+# Use the bundled Python as the app does, then check that it left the signature alone.
+env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX "$PY/bin/python3" -c "import json, numpy, mcp, sqlite3"
 codesign --verify --deep --strict "$APP"
 du -sh "$APP"
+[[ "$ID" == ai.cora.desktop ]] || exit 0
+
+say "Creating DMG"
+DMG="$OUT/Cora-AI-Meeting-Notes-$VERSION-$([[ "$ARCH" == arm64 ]] && echo arm64.dmg || echo x86_64.DMG)"   # as scripts/build-app.sh
+rm -f "$DMG" "$DMG.sha256"
+STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
+cp -cR "$APP" "$STAGE/" 2>/dev/null || cp -R "$APP" "$STAGE/"
+ln -s /Applications "$STAGE/Applications"
+hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -ov -format UDZO "$DMG"
+(cd "$OUT" && shasum -a 256 "$(basename "$DMG")" | tee "$(basename "$DMG").sha256")
+du -sh "$DMG"

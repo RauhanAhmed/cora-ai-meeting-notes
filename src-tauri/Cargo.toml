@@ -13,6 +13,9 @@ path = "src/lib.rs"
 name = "cora-shell"
 path = "src/main.rs"
 
+[features]
+test-door = []   # the whole-app test's way in; never in a build that is given out
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
