@@ -27,7 +27,10 @@ def english_in_hindi_letters(text: str) -> bool:
 
 
 def main() -> int:
-    os.nice(NICE)
+    try:
+        os.nice(NICE)
+    except OSError:
+        pass  # already as low as macOS allows
     replies = os.fdopen(os.dup(1), "w", buffering=1)
     os.dup2(2, 1)   # whatever a library prints must not land among the replies
     import numpy as np
