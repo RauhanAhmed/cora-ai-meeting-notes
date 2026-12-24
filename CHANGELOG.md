@@ -8,6 +8,7 @@
 - **Names keep up on a busy Mac.** During a call Cora reads only the app the call is in, reads just the part of the window that shows the people when reading all of it is slow, and gives the call app time in between.
 - **Long calls stay light.** A caption now draws one line instead of every line since the call began, and the meeting page rebuilds only what changed.
 - Captions made on this Mac rest while it is hot and come back a minute after it cools; the recording goes on. On Macs they are too heavy for they are greyed out, with the reason.
+- **The live transcript shows the latest lines, earlier ones on request.** Memory no longer climbs by hundreds of MB over a call of several hours.
 - **Reading names from a browser call costs far less.** The script that reads the call page is prepared once, not for every look.
 - **Updates must come from the same signer.** Cora refuses an update that is not signed with the certificate it was itself signed with.
 - **Local processing contacts no one.** The list of people in Notion now refreshes with your Tasks, not after each meeting.

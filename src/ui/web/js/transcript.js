@@ -50,10 +50,14 @@ const gapText = s => `[not transcribed: ${s.reason || 'unknown reason'}]`;
 // topped up by live-caption IPC from main for partials between polls.
 let liveView = null;   // { id, cursor, lines: Map key -> line, loading }
 
+const LIVE_ROWS = 300;   // lines kept on the page, about ten minutes of talk: thousands cost hundreds of MB
+const liveAt = l => [l.start, l.track === 'mic' ? 0 : 1];   // in order of time, yours first
+const isAfter = (a, b) => a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]);
+
 const liveKey = l => `${l.recording_id || l.chunkId}:${l.track}:${l.seg}`;
 
 function liveViewFor(id){
-  if(!liveView || liveView.id !== id) liveView = { id, cursor: 0, lines: new Map(), changed: new Set(), loading: null };
+  if(!liveView || liveView.id !== id) liveView = { id, cursor: 0, lines: new Map(), changed: new Set(), loading: null, limit: LIVE_ROWS };
   return liveView;
 }
 
@@ -62,8 +66,8 @@ function setLiveLine(view, key, line){
   view.changed.add(key);
 }
 
-// Only the lines that changed are drawn: redrawing them all for every caption
-// made each one cost more the longer the call went on.
+// Only the lines that changed are drawn, and only the latest are kept on the page
+// (the rest on request): a caption costs the same however long the call is.
 function drawLiveTranscript(view, label){
   const host = $('#notepadTranscript');
   if(!host || !liveView || liveView !== view) return;
@@ -76,14 +80,37 @@ function drawLiveTranscript(view, label){
     view.empty = document.createElement('p');
     view.empty.className = 'muted';
     view.empty.textContent = 'Captions appear here as people speak.';
-    host.append(view.head, view.list, view.empty);
+    view.earlier = document.createElement('button');
+    view.earlier.type = 'button';
+    view.earlier.className = 'button secondary small btn sm';
+    view.earlier.textContent = 'Show earlier lines';
+    view.earlier.onclick = () => {
+      const top = view.oldest;
+      view.limit += LIVE_ROWS;
+      view.list = null;
+      drawLiveTranscript(view, label);
+      view.rows.get(top)?.scrollIntoView();
+    };
+    host.append(view.head, view.earlier, view.list, view.empty);
     view.rows = new Map();
-    view.changed = new Set(view.lines.keys());
+    view.cut = null;   // where the lines on the page begin, once some are left out
+    const all = [...view.lines].sort(([, a], [, b]) => isAfter(liveAt(a), liveAt(b)) ? 1 : -1);
+    const left = all.length - view.limit;
+    if(left > 0) view.cut = liveAt(all[left - 1][1]);
+    view.changed = new Set(all.slice(-view.limit).map(([key]) => key));
     view.headShown = null;
   }
   if(view.headShown !== head){ view.head.innerHTML = head; view.headShown = head; }
   for(const key of view.changed) drawLiveLine(view, key);
   view.changed.clear();
+  while(view.rows.size > view.limit){
+    const row = view.list.firstElementChild;
+    view.cut = row.liveAt;
+    view.rows.delete(row.liveKey);
+    row.remove();
+  }
+  view.oldest = view.list.firstElementChild?.liveKey;
+  view.earlier.hidden = view.lines.size <= view.rows.size;
   view.empty.hidden = view.lines.size > 0;
 }
 
@@ -91,17 +118,21 @@ function drawLiveLine(view, key){
   const l = view.lines.get(key);
   let row = view.rows.get(key);
   if(!l){ row?.remove(); view.rows.delete(key); return; }
-  if(!row){ row = document.createElement('div'); view.rows.set(key, row); }
+  const at = liveAt(l);
+  if(!row){
+    if(view.cut && !isAfter(at, view.cut)) return;
+    row = document.createElement('div');
+    row.liveKey = key;
+    view.rows.set(key, row);
+  }
   const who = l.track === 'mic' ? 'You' : (l.speaker || 'Them');
   row.className = `timeline-turn live-turn${l.final ? '' : ' live-partial'}`;
   if(window.voiceColor) row.setAttribute('style', `--v:${window.voiceColor(who)}`);
   row.innerHTML = `<div class="timeline-turn-head"><span class="timeline-speaker">${esc(who)}</span>
     <span class="timeline-time">${fmtDuration(l.start)}</span></div><p class="timeline-text">${esc(l.text)}</p>`;
-  // In order of time, yours first. New lines belong at the end, so look from there.
-  row.liveAt = [l.start, l.track === 'mic' ? 0 : 1];
-  const after = other => other.liveAt[0] > row.liveAt[0] || (other.liveAt[0] === row.liveAt[0] && other.liveAt[1] > row.liveAt[1]);
+  row.liveAt = at;   // new lines belong at the end, so look from there
   let next = null, prev = view.list.lastElementChild;
-  while(prev && (prev === row || after(prev))){ if(prev !== row) next = prev; prev = prev.previousElementSibling; }
+  while(prev && (prev === row || isAfter(prev.liveAt, at))){ if(prev !== row) next = prev; prev = prev.previousElementSibling; }
   if(row.parentNode !== view.list || row.nextElementSibling !== next) view.list.insertBefore(row, next);
 }
 
