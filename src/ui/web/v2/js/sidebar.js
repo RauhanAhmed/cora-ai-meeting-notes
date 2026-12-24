@@ -43,12 +43,14 @@ function renderSideRecording(){
   const state = store.recording;
   if(state === 'recording' || state === 'paused'){
     const live = liveMeeting();
-    host.innerHTML = `<div class="side-rec"><div class="live">${state === 'recording' ? '<i aria-hidden="true"></i> Recording' : '<i class="held" aria-hidden="true"></i> Paused'} <span class="muted" data-rec-timer>${esc(recordingElapsed())}</span></div>
+    const html = `<div class="side-rec"><div class="live">${state === 'recording' ? '<i aria-hidden="true"></i> Recording' : '<i class="held" aria-hidden="true"></i> Paused'} <span class="muted" data-rec-timer></span></div>
       <div class="rec-actions">${live ? `<button class="btn sm" type="button" data-go="meeting" data-id="${esc(live.id)}">Open</button>` : ''}
       ${state === 'recording' ? '<button class="btn sm" type="button" data-rec="pause">Pause</button>' : '<button class="btn sm" type="button" data-rec="resume">Resume</button>'}
       <button class="btn sm danger" type="button" data-rec="stop">Stop</button></div></div>`;
+    setHtml(host, html);
+    const timer = host.querySelector('[data-rec-timer]'); if(timer) timer.textContent = recordingElapsed();
   }else{
-    host.innerHTML = `<button class="nav new-note" type="button" data-rec="start" title="Start recording and take notes (⌘N)"><span class="ico" aria-hidden="true"><i class="rec-dot"></i></span><span class="lbl">${state === 'processing' ? 'New note (saving the last one…)' : 'New note'}</span><kbd>⌘N</kbd></button>`;
+    setHtml(host, `<button class="nav new-note" type="button" data-rec="start" title="Start recording and take notes (⌘N)"><span class="ico" aria-hidden="true"><i class="rec-dot"></i></span><span class="lbl">${state === 'processing' ? 'New note (saving the last one…)' : 'New note'}</span><kbd>⌘N</kbd></button>`);
   }
 }
 
@@ -79,7 +81,7 @@ async function addFolder(){
       catch(error){ toast(error.message, true); }
     }
   };
-  input.addEventListener('keydown', e => { if(e.key === 'Enter'){ e.preventDefault(); finish(true); } else if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); finish(false); } });
+  input.addEventListener('keydown', e => { if(composing(e)) return; if(e.key === 'Enter'){ e.preventDefault(); finish(true); } else if(e.key === 'Escape'){ e.preventDefault(); e.stopPropagation(); finish(false); } });
   input.addEventListener('blur', () => finish(true));
 }
 

@@ -505,7 +505,7 @@ function sendFloaterState() {
   if (!floaterWindow || floaterWindow.isDestroyed()) return;
   const s = recording.state();
   floaterWindow.webContents.send('recording-state', rendererState(s));
-  floaterWindow.webContents.send('recording-info', { id: s.recordingId, started_at: s.startedAt });
+  floaterWindow.webContents.send('recording-info', { id: s.recordingId, started_at: s.startedAt, recorded_ms: s.recordedMs });
   floaterWindow.webContents.send('mic-mute-state', s.muted);
   floaterWindow.webContents.send('mic-device', s.micDevice);
 }
@@ -568,6 +568,7 @@ recording.on('state', (s) => {
 });
 
 recording.on('stopped', ({ recordingId, reason, warning }) => {
+  callDetection.onRecordingStopped();
   if (warning) {
     notify({ title: 'Cora', body: warning, icon: ICON_PATH }, { level: 'error', recordingId });
   } else if (reason !== 'quit') {
@@ -1038,6 +1039,7 @@ const callDetection = createCallDetection({
   stopRecording: (reason) => recording.stop(reason),
   track: recordUsage,
   isCapturing,
+  isPaused: () => recording.state().phase === 'paused',
   prompt: { show: showCallPrompt, hide: hideCallPrompt },
   onFallback: detectHint.onFallback,
   onCallLive: (live) => {
@@ -1123,6 +1125,7 @@ app.whenReady().then(async () => {
       console.log(`[debug ${new Date().toISOString()}] onMicOff fired, capturing =`, isCapturing());
       callDetection.onMicOff();
     },
+    onMicApps: (apps) => callDetection.onMicApps(apps),
   });
 
   stopMeetingWatcher = callDetection.start();

@@ -228,6 +228,7 @@ addEventListener('click', async event => {
 addEventListener('change', async event => {
   if(shell.page !== 'settings') return;
   const t = event.target;
+  const undo = () => { if(t.type === 'checkbox') t.checked = !t.checked; };   // not saved: show what is
   try{
     if(t.id === 'setNotesContext'){ await saveSetting('notes_context_enabled', t.checked); toast('Saved — used on the next notes run'); }
     else if(t.id === 'setRetainAudio'){ await saveSetting('retain_audio', t.checked); toast('Saved'); }
@@ -248,5 +249,5 @@ addEventListener('change', async event => {
       await Promise.all([refreshAppSurfaces(), refreshSuggestedCount(), refreshStages()]);
       toast(t.checked ? 'Plugin on.' : 'Plugin off.');
     }
-  }catch(error){ toast(error.message, true); }
+  }catch(error){ undo(); toast(error.message, true); }
 });

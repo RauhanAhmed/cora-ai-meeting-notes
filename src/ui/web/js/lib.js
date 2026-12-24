@@ -11,6 +11,8 @@ const typedInto = new Set();
 if(typeof window !== 'undefined') window.addEventListener?.('input', event => { if(event.target?.type !== 'search' && event.target?.id !== 'notepadText') typedInto.add(event.target); });
 const hasUnsavedTyping = () => [...typedInto].some(field => field.isConnected && field.offsetParent !== null && (field.value ?? field.textContent));
 
+// Enter that only picks a word in an input method (Hindi, Japanese, Chinese…). Safari's engine reports it as 229.
+const composing = event => event.isComposing || event.keyCode === 229;
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtDate = value => value ? new Date(value).toLocaleString([], {dateStyle:'medium', timeStyle:'short'}) : 'Unknown date';
 const fmtDuration = seconds => { const s = Math.round(seconds || 0), two = n => String(n).padStart(2, '0'); return s < 3600 ? `${Math.floor(s / 60)}:${two(s % 60)}` : `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}`; };

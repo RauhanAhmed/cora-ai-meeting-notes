@@ -15,6 +15,9 @@ function hintText(reason, apps) {
   if (reason === 'ax_untrusted') {
     return 'Cora needs Accessibility access to tell whether you are in a call in Zoom or Slack. Until you grant it, Cora only prompts when your microphone turns on.';
   }
+  if (reason === 'automation_denied') {
+    return 'Cora may not ask your browser which page is open, so it cannot notice Google Meet or other calls in a browser. Allow it in System Settings > Privacy & Security > Automation.';
+  }
   const where = apps && apps.length ? `inside ${joinNames(apps)}` : 'inside your browser';
   return `Cora can't see ${where}. Turn on View > Developer > Allow JavaScript from Apple Events`
     + ' (Safari: Develop menu) so huddles and Meet are detected.';

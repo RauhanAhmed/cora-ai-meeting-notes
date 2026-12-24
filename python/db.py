@@ -372,21 +372,41 @@ def set_processing_failure(recording_id, failure=None):
 UNREADABLE = "The audio of this recording could not be read, so there is nothing to transcribe."
 
 
-def set_audio_unreadable(recording_id):
+NO_SOUND = "This recording ended before any sound was saved, so there is nothing to transcribe."
+
+
+def set_audio_unreadable(recording_id, empty=False):
     """The recorder left no usable file: the placeholder row ends as failed, or it
     would say "Processing…" and keep the window reloading for good."""
-    set_processing_failure(recording_id, {"code": "corrupted_audio", "message": UNREADABLE,
+    set_processing_failure(recording_id, {"code": "no_audio" if empty else "corrupted_audio", "message": NO_SOUND if empty else UNREADABLE,
                                           "at": datetime.datetime.now(datetime.timezone.utc).isoformat()})
 
 
 def end_unreadable_recordings(inbox):
-    """At start: rows left on "processing" though their file was set aside as unreadable."""
+    """At start: rows left on "processing" though their file was set aside as unreadable, and rows a
+    crash left without any file, an hour old or more (a recording just begun has no file yet)."""
     with get_db() as conn:
-        waiting = [r["id"] for r in conn.execute("SELECT id FROM recordings WHERE status = 'processing' AND folder_path = ''")]
-    ended = [i for i in waiting if any(inbox.glob(f".{glob.escape(i)}.*.corrupted")) and not any(inbox.glob(f"{glob.escape(i)}.mov"))]
-    for recording_id in ended:
-        set_audio_unreadable(recording_id)
-    return len(ended)
+        waiting = [(r["id"], r["status"], r["recorded_at"]) for r in conn.execute(
+            "SELECT id, status, recorded_at FROM recordings WHERE status IN ('processing', 'recording', 'paused') AND folder_path = ''")]
+    ended = 0
+    for recording_id, status, recorded_at in waiting:
+        name = glob.escape(recording_id)
+        if any(p.suffix.lower() not in (".json", ".jsonl", ".txt", ".log") for p in inbox.glob(f"{name}.*")):
+            continue
+        aside = list(inbox.glob(f".{name}.*.corrupted"))
+        if not (aside and status == "processing") and not _older_than_an_hour(recorded_at):
+            continue
+        set_audio_unreadable(recording_id, empty=not any(p.stat().st_size for p in aside))
+        ended += 1
+    return ended
+
+
+def _older_than_an_hour(recorded_at):
+    try:
+        then = datetime.datetime.fromisoformat(str(recorded_at).replace("Z", "+00:00")).astimezone()
+    except ValueError:
+        return False
+    return (datetime.datetime.now().astimezone() - then).total_seconds() > 3600
 
 
 def set_continuation_status(recording_id, status, child_id=None):

@@ -1,0 +1,72 @@
+"""Findings of the full test pass of 24 December 2026, each with the case that showed it."""
+from __future__ import annotations
+
+import datetime as dt
+import subprocess
+
+import pytest
+
+
+def test_levels_of_a_long_track_are_read_in_parts(tmp_path):
+    from pipeline.audio import track_levels
+    wav = tmp_path / "a.wav"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=150", "-ar", "8000", str(wav)], check=True)
+    levels = track_levels(wav, 0)
+    assert len(levels) == 1500 and max(levels) - min(levels) < 1
+    assert track_levels(wav, 1) == [] and track_levels(tmp_path / "none.wav", 0) == []
+
+
+@pytest.mark.parametrize("reply", [ValueError("not json"), ["a", "list"]])
+def test_a_strange_speech_reply_is_one_failed_window_not_a_failed_recording(monkeypatch, tmp_path, reply):
+    import requests
+    from pipeline.gemini_asr import AsrCallError
+    from pipeline.transcriber import OpenAICompatibleAudio
+
+    class Reply:
+        def raise_for_status(self): pass
+        def json(self):
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+    monkeypatch.setattr(requests, "post", lambda *a, **k: Reply())
+    clip = tmp_path / "c.flac"
+    clip.write_bytes(b"x")
+    with pytest.raises(AsrCallError):
+        OpenAICompatibleAudio("https://speech.test/v1", "k", "m").window(clip, 1.0, "")
+
+
+def test_rows_a_crash_left_behind_end_at_the_next_start(tmp_path):
+    import db
+    db.init_db()
+    now = dt.datetime.now(dt.timezone.utc)
+    old, new = (now - dt.timedelta(hours=3)).isoformat(), now.isoformat()
+    for name, status, at in (("meeting_gone", "recording", old), ("meeting_new", "recording", new), ("meeting_has_file", "paused", old), ("meeting_side", "processing", old)):
+        db.create_pending_recording(name, name, at, status)
+    (tmp_path / "meeting_has_file.mov").write_bytes(b"x")
+    (tmp_path / "meeting_side_speakers.json").write_text("{}")
+    assert db.end_unreadable_recordings(tmp_path) == 2
+    rows = {r["id"]: r["status"] for r in (db.get_recording(n) for n in ("meeting_gone", "meeting_new", "meeting_has_file", "meeting_side"))}
+    assert rows == {"meeting_gone": "failed", "meeting_new": "recording", "meeting_has_file": "paused", "meeting_side": "failed"}
+    assert db.get_recording("meeting_gone")["metadata"]["processing_failure"]["code"] == "no_audio"
+
+
+def test_log_bundles_go_to_https_only_and_without_keys_or_addresses():
+    from api.routes.logs import _redact
+    from api.routes.settings import _VALIDATORS
+    check = _VALIDATORS["log_upload_url"]
+    assert check(" https://logs.example.com/up ") == "https://logs.example.com/up" and check("") == ""
+    for bad in ("http://logs.example.com", "file:///etc", 5):
+        with pytest.raises(ValueError):
+            check(bad)
+    text = _redact('Bearer abc.def api_key="xyz123" AIza' + "a" * 35 + " sk-" + "b" * 30 + " someone@example.com 12:30 ok")
+    assert "12:30 ok" in text
+    for secret in ("abc.def", "xyz123", "AIza", "bbbb", "someone"):
+        assert secret not in text
+
+
+def test_an_empty_search_hands_over_nothing(monkeypatch):
+    import mcp_server
+    monkeypatch.setattr(mcp_server.db, "get_all_recordings", lambda: pytest.fail("read every meeting"))
+    search = getattr(mcp_server.cora_search_meetings, "fn", mcp_server.cora_search_meetings)
+    with pytest.raises(mcp_server.Unavailable):
+        search("   ")

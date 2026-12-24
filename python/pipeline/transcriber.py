@@ -258,12 +258,17 @@ class OpenAICompatibleAudio:
                 raise AsrCallError(f"Transcription request failed: {exc}") from exc
             except requests.HTTPError as exc:
                 status = getattr(exc.response, "status_code", None)
-                if status in _RETRY_STATUS:
+                if status in _RETRY_STATUS or status == 413:   # too large: the window is split
                     raise AsrCallError(f"Transcription request failed: {exc}") from exc
                 if status in AUTH_STATUS:
                     raise ProviderAuthError("openai_compatible") from exc
                 raise
-            body = res.json()
+            try:
+                body = res.json()
+            except ValueError as exc:
+                raise AsrCallError("Transcription reply was not JSON") from exc
+            if not isinstance(body, dict):
+                raise AsrCallError("Transcription reply was not an object")
             raw = body.get("segments")
             if raw is None:
                 text = str(body.get("text") or "").strip()

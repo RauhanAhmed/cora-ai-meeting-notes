@@ -98,9 +98,10 @@ async function restoreProposal(key){
 }
 
 async function advanceConfirmPanel(){
+  $('#confirmPanel').dataset.key = '';   // done with: a second click must not act on it, or skip the next one
   const next = confirmState.queue.shift();
   confirmState.done++;
-  await confirmState.onChange?.();
+  try{ await confirmState.onChange?.(); }catch(error){ console.error(error); }
   refreshSuggestedCount();
   if(next){ openConfirmPanel(next); return; }
   closeConfirmPanel();
@@ -150,13 +151,16 @@ addEventListener('click', async event => {
     }catch(error){ toast(error.message, true); button.disabled = false; }
     return;
   }
-  if(t.closest('[data-dismiss-proposal]')){
+  const dismiss = t.closest('[data-dismiss-proposal]');
+  if(dismiss){
+    if(dismiss.disabled) return;
+    dismiss.disabled = true;
     try{
       await api('/api/outbox/dismiss', { method: 'POST', body: JSON.stringify({ key: panel.dataset.key }) });
       trackAction('dismiss_proposal');
       toast('Dismissed. Bring it back from its “Add to …” chip or under Suggested › Dismissed.');
       await advanceConfirmPanel();
-    }catch(error){ toast(error.message, true); }
+    }catch(error){ toast(error.message, true); dismiss.disabled = false; }
   }
 });
 document.addEventListener('pagechange', () => { confirmState.onChange = null; });

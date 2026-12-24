@@ -118,8 +118,11 @@ test('Teams meeting links are unconfirmed Calls', async () => {
   }
 });
 
-test('a running Teams process is a confirmed Call (process-only, out of scope for liveness)', async () => {
-  assert.equal((await check({ processes: ['Microsoft Teams'] })).label, 'Microsoft Teams');
+test('a running Teams process is only a guess for the mic-on check, and never beats a real Call', async () => {
+  const teams = await check({ processes: ['Microsoft Teams'] });
+  assert.deepEqual([teams.label, teams.confirmed, teams.micGated], ['Microsoft Teams', false, true]);
+  const both = await check({ processes: ['Microsoft Teams'], urls: [MEET_ROOM_NEW], snapshots: [{ url: MEET_ROOM_NEW, live: true, label: 'Google Meet' }] });
+  assert.equal(both.label, 'Google Meet');
 });
 
 // T3: Zoom and Slack desktop are asked through the probe (speaker-watch one-shot),
@@ -167,10 +170,10 @@ test('a failed probe does not hide a Call the browser snapshot already confirmed
   assert.equal(r.call.label, 'Google Meet');
 });
 
-test('probe timeout defaults to 1.5 s', async () => {
+test('probe timeout defaults to 4 s', async () => {
   let got = null;
   await probed({ processes: ['zoom.us'] }, async (opts) => { got = opts.timeoutMs; return PROBE_IDLE; }).check();
-  assert.equal(got, 1500);
+  assert.equal(got, 4000);
 });
 
 test('Accessibility untrusted: desktop apps fall back to process-only, mic-gated, with a reason code', async (t) => {
@@ -492,6 +495,15 @@ test('a runner that hangs past the tick budget is a failed check', async (t) => 
   assert.equal((await pending).status, 'failed');
 });
 
+test('macOS refusing Apple events is reported, not only logged', async () => {
+  const run = async () => { throw new Error('execution error: Not authorized to send Apple events to System Events. (-1743)'); };
+  const seen = [];
+  const stop = createDetector({ run }).startWatcher({ onFallback: (f) => seen.push(f.reason), intervalMs: 100000 });
+  await flush();
+  stop();
+  assert.deepEqual(seen, ['automation_denied']);
+});
+
 test('a tick still running when the next is due is skipped, not overlapped', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval', 'setTimeout'] });
   let calls = 0;
@@ -503,9 +515,9 @@ test('a tick still running when the next is due is skipped, not overlapped', asy
   t.mock.timers.tick(1000);
   await flush();
   assert.equal(calls, 1, 'ticks at 1s and 2s are skipped while the first runs');
-  t.mock.timers.tick(500); // 2.5s budget spent
+  t.mock.timers.tick(6000); // 8 s budget spent
   await flush();
-  t.mock.timers.tick(500); // next interval tick runs again
+  t.mock.timers.tick(1000); // next interval tick runs again
   await flush();
   stop();
   assert.equal(calls, 2);

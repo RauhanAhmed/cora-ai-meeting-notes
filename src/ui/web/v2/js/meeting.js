@@ -159,7 +159,7 @@ function notesTab(r){
 // Your own notes, inside the Notes tab: open to type in while the meeting is
 // live or once you have written something; otherwise one quiet button.
 function myNotes(r){
-  const own = r.notes || '';
+  const own = mt.unsaved?.id === r.id ? mt.unsaved.text : r.notes || '';   // a save that failed is not lost on a redraw
   if(!own && !mt.writing && !PENDING.has(r.analysis_stage)) return '<button type="button" class="btn q sm mynotes-add" data-write-notes>' + glyph('plus') + 'Add your own notes</button>';
   return `<section class="mynotes" aria-label="Your notes"><div class="mynotes-h"><span>Your notes</span><span class="muted" id="notepadStatus" aria-live="polite"></span></div>
     <label class="sr-only" for="notepadText">Your notes</label><textarea id="notepadText" rows="${Math.min(14, Math.max(3, own.split('\n').length + 1))}" placeholder="Type here during the call or after. Cora never overwrites these.">${esc(own)}</textarea></section>`;
@@ -472,8 +472,10 @@ addEventListener('click', async event => {
   }
   const tick = t.closest('[data-tick]');
   if(tick){
-    const item = mt.items.find(i => i.id === tick.dataset.tick); if(!item) return;
+    const item = mt.items.find(i => i.id === tick.dataset.tick); if(!item || tick.dataset.busy) return;
+    tick.dataset.busy = '1';
     try{ await editItem(item.id, { done: !item.done }); trackAction('tick_todo'); await reloadMeeting(); }catch(error){ toast(error.message, true); }
+    delete tick.dataset.busy;
     return;
   }
   const del = t.closest('[data-delete-item]');
@@ -532,7 +534,7 @@ addEventListener('click', async event => {
 
 // Title and Action item text save when you leave them (Enter leaves).
 addEventListener('keydown', event => {
-  if(shell.page !== 'meeting') return;
+  if(shell.page !== 'meeting' || composing(event)) return;
   const t = event.target;
   if((t.id === 'meetingTitle' || t.dataset?.editItem) && event.key === 'Enter'){ event.preventDefault(); t.blur(); }
   if(t.id === 'addPhrase' && event.key === 'Enter'){
@@ -545,9 +547,11 @@ addEventListener('keydown', event => {
   if(t.id === 'addItem' && event.key === 'Enter'){
     event.preventDefault();
     const text = t.value.trim(); if(!text) return;
-    t.value = '';
+    if(t.disabled) return;
+    t.disabled = true;
     api('/api/action-items', { method: 'POST', body: JSON.stringify({ recording_id: mt.id, text }) })
-      .then(() => reloadMeeting()).then(() => $('#addItem')?.focus()).catch(error => toast(error.message, true));
+      .then(() => { t.value = ''; return reloadMeeting(); }).catch(error => toast(error.message, true))
+      .finally(() => { t.disabled = false; $('#addItem')?.focus(); });
   }
 });
 document.addEventListener('focusout', async event => {
@@ -580,14 +584,20 @@ addEventListener('input', event => {
     $('#notepadStatus').textContent = 'Saving…';
     clearTimeout(notepadTimer);
     const id = mt.record.id, text = t.value, phase = PENDING.has(mt.record.analysis_stage) ? 'during' : 'after';
-    notepadTimer = setTimeout(async () => {
+    mt.unsaved = { id, text };
+    const save = async () => {
       try{
         await api('/api/recording/notes', { method: 'POST', body: JSON.stringify({ id, text }) });
-        if(mt.id === id){ mt.record.notes = text; $('#notepadStatus').textContent = 'Saved'; }
+        if(mt.unsaved?.id === id && mt.unsaved.text === text) mt.unsaved = null;
+        if(mt.id === id){ mt.record.notes = text; if($('#notepadStatus')) $('#notepadStatus').textContent = 'Saved'; }
         track('manual_notes_written', { recording_id: id, chars: text.length, phase });
         if(phase === 'after' && mt.notesBaseline) track('notes_edited', { recording_id: id, edit_ratio: editRatio(mt.notesBaseline, text) });
-      }catch(error){ if($('#notepadStatus')) $('#notepadStatus').textContent = 'Failed to save'; }
-    }, 1200);
+      }catch(error){
+        if(mt.id === id && $('#notepadStatus')) $('#notepadStatus').textContent = 'Not saved yet, trying again…';
+        if(mt.unsaved?.id === id && mt.unsaved.text === text) notepadTimer = setTimeout(save, 5000);
+      }
+    };
+    notepadTimer = setTimeout(save, 1200);
     return;
   }
   const rename = t.closest?.('[data-participant-rename]');

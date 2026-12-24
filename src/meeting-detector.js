@@ -12,8 +12,10 @@ const { PAGE_EXPRESSION } = require('../capture/live-call-snippet');
 // decision can be tested with canned output.
 
 const MEETING_APP_PROCESSES = [
+  // Only that it runs is known, so it counts while a microphone is on, never for the poll.
   { process: 'Microsoft Teams', label: 'Microsoft Teams' },
   { process: 'Teams', label: 'Microsoft Teams' },
+  { process: 'MSTeams', label: 'Microsoft Teams' },
 ];
 
 // A Meet room code after the host, with one optional path segment before it
@@ -361,7 +363,7 @@ function candidatesOf(parsed) {
   const out = [];
   for (const { process, label } of MEETING_APP_PROCESSES) {
     if (parsed.processes.includes(process)) {
-      out.push({ host: process, answer: 'none', call: { label, source: 'app', confirmed: true } });
+      out.push({ host: process, answer: 'none', call: { label, source: 'app', confirmed: false, micGated: true } });
     }
   }
   const urls = [...parsed.urls];
@@ -421,8 +423,10 @@ function runnerError(err) {
   return how.length ? `${msg}; ${how.join(', ')}` : msg;
 }
 
-const TICK_BUDGET_MS = 2500;
-const PROBE_TIMEOUT_MS = 1500;
+// Long enough for a Mac that macOS has slowed to a third: at 2.5 s one check in five was cut off there,
+// each time to start from nothing.
+const TICK_BUDGET_MS = 8000;
+const PROBE_TIMEOUT_MS = 4000;
 
 // Probe answer -> { status: 'ok' | 'untrusted', zoomMeeting, slackHuddle } or
 // { status: 'failed' }. Anything unexpected is a failed check, never "empty".
@@ -498,7 +502,8 @@ function createDetector({ run = osascript, probe = null, probeBin = null, probeT
       if (!ctx.cancelled) console.log(`[call-detect] candidates=error(${runnerError(err)}) -> none`);
       // failed: this check saw nothing either way, so it must not count as
       // "checked, found nothing" (a miss).
-      return { status: 'failed', call: null, unanswered: [], fallback: null };
+      const denied = /-1743|not authori[sz]ed to send apple events/i.test(`${(err && err.stderr) || ''} ${(err && err.message) || ''}`);
+      return { status: 'failed', call: null, unanswered: [], fallback: denied ? { reason: 'automation_denied', apps: [] } : null };
     }
     const parsed = parseScriptOutput(raw);
     sawDesktopApp = runsDesktopApp(parsed.processes);
@@ -598,8 +603,9 @@ function createDetector({ run = osascript, probe = null, probeBin = null, probeT
       running = true;
       try {
         const result = await check({ budgetMs: tickBudgetMs });
-        if (stopped || result.status === 'failed') return;
+        if (stopped) return;
         if (result.fallback) onFallback(result.fallback);
+        if (result.status === 'failed') return;
         // A mic-gated fallback Call is for the mic-on fast path only: the poll
         // reads it as "nothing here".
         const call = result.call && !result.call.micGated ? result.call : null;

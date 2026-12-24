@@ -356,6 +356,14 @@ def _text_up_to(key: str, limit: int):
     return validate
 
 
+def _validate_upload_url(value):
+    """Where a log bundle may be sent: https only, blank for nowhere."""
+    value = value.strip() if isinstance(value, str) else None
+    if value is None or (value and not value.lower().startswith("https://")):
+        raise ValueError("The log upload address must start with https://")
+    return value
+
+
 def _whole_number_at_least(key: str, minimum: int):
     def validate(value):
         if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
@@ -378,6 +386,7 @@ _VALIDATORS = {
     "ui_shell": _one_of("ui_shell", ("classic", "v2")),
     "ui_theme": _one_of("ui_theme", ("system", "light", "dark")),
     "microphone": _validate_microphone,
+    "log_upload_url": _validate_upload_url,
     "beta_display_name": _validate_display_name,
     "share_usage": _true_or_false("share_usage"),
     # Menu bar mode (src/main/menu-bar.js): the user's open-at-login choice

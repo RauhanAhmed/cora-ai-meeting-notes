@@ -838,6 +838,7 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
     var micTrack: TrackWriter!
     var sysTrack: TrackWriter!
     var sessionStart: CMTime?             // (lock) the recording's first moment
+    var writerFailed = false              // (lock) said once
     let lock = NSLock()
     
     var captureSession: AVCaptureSession!
@@ -1025,6 +1026,9 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
 
     func start(url: URL) async throws {
         try openWriter(url: url)
+        if let free = Self.freeMegabytes(near: url), free < 1000 {   // an hour takes about 90 MB
+            printLine("CAPTURE_WARNING: Your disk is almost full (\(free) MB left). Free some space, or this recording may stop early.")
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [self] in
             guard lock.withLock({ sessionStart == nil }) else { return }
             printLine("CAPTURE_WARNING: No sound has arrived yet, so nothing is recorded so far. A slow Mac can need a moment; watch for the level bars to move.")
@@ -1249,9 +1253,20 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
         }
     }
 
+    static func freeMegabytes(near file: URL) -> Int? {
+        let folder = file.deletingLastPathComponent()
+        return (try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?
+            .volumeAvailableCapacityForImportantUsage.map { Int($0 / 1_000_000) }
+    }
+
     func writeBuffer(_ buffer: CMSampleBuffer, to track: TrackWriter, source: String) {
         checkAudioLevel(buffer, source: source)
         let start: CMTime? = lock.withLock {
+            if assetWriter.status == .failed && !writerFailed {
+                writerFailed = true   // a full disk: say so and end, rather than look like a recording
+                printLine("Error: The sound could not be saved\(Self.freeMegabytes(near: assetWriter.outputURL).map { $0 < 300 ? ", because the disk is full" : "" } ?? "").")
+                kill(getpid(), SIGINT)
+            }
             guard assetWriter.status == .writing else { return nil }
             if sessionStart == nil {
                 let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
