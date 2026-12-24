@@ -10,7 +10,7 @@
 //
 //   createInstaller({ bundlePath, tmpRoot, fetch, run, log }) -> install(release) -> { swapIn() }
 //     release = { version, dmgName, dmgUrl, sha256Url }   (from src/updater.js)
-//     install rejects with err.code: download_failed | checksum_mismatch | mount_failed | bad_dmg | copy_failed
+//     install rejects with err.code: download_failed | checksum_mismatch | mount_failed | bad_dmg | copy_failed | signature_mismatch
 //     swapIn throws err.code copy_failed (the installed app is left as it was)
 const crypto = require('crypto');
 const fs = require('fs');
@@ -23,6 +23,7 @@ const { pipeline } = require('stream/promises');
 const HDIUTIL = '/usr/bin/hdiutil';
 const DITTO = '/usr/bin/ditto';
 const XATTR = '/usr/bin/xattr';
+const CODESIGN = '/usr/bin/codesign';
 
 // <bundle>.app/Contents/MacOS/<exe> -> <bundle>.app
 function bundlePathFromExe(exe) {
@@ -64,6 +65,23 @@ async function sha256Of(file) {
   const hash = crypto.createHash('sha256');
   await pipeline(fs.createReadStream(file), hash);
   return hash.digest('hex');
+}
+
+// The checksum comes from the same place as the download, so it proves the download is whole, not
+// who made it. The signature does: the update must satisfy the rule macOS ties this app's
+// permissions to (its id and its signer's certificate). An ad-hoc signed app names no signer.
+async function sameSigner(run, installed, update, log) {
+  const shown = String(await run(CODESIGN, ['-d', '-r-', installed]).catch(() => '') || '');
+  const rule = (/^(?:# )?designated => (.+)$/m.exec(shown) || [])[1];
+  if (!rule || /\bcdhash\b/.test(rule)) {
+    log('this copy of Cora is not signed by anyone, so the update\'s signer was not compared');
+    return;
+  }
+  try {
+    await run(CODESIGN, ['--verify', '--deep', '--strict', `-R=${rule}`, update]);
+  } catch (err) {
+    throw fail('signature_mismatch', 'The update is not signed by the makers of this Cora, so it was not installed.', err);
+  }
 }
 
 function createInstaller({ bundlePath, tmpRoot = os.tmpdir(), fetch = globalThis.fetch, run = defaultRun, log = () => {} }) {
@@ -125,6 +143,7 @@ function createInstaller({ bundlePath, tmpRoot = os.tmpdir(), fetch = globalThis
       } catch (err) {
         throw fail('copy_failed', 'The update could not be copied into place (is the disk full?). Cora was not changed.', err);
       }
+      await sameSigner(run, bundlePath, staging, log);
       staged = true;
       log(`staged ${release.version} at ${staging}`);
       return {
