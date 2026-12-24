@@ -12,7 +12,6 @@ use std::sync::mpsc::Sender;
 pub struct Proc {
     child: Child,
     stdin: Option<ChildStdin>,
-    done: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 pub struct HostState {
@@ -187,6 +186,7 @@ pub fn sync_op(op: &str, a: &Value) -> Value {
             "homedir": std::env::var("HOME").unwrap_or_default(),
             "tmpdir": std::env::temp_dir().to_string_lossy().trim_end_matches('/').to_string(),
             "arch": std::env::consts::ARCH,
+            "totalmem": total_memory(),
             "cpus": std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1),
         })),
         "crypto.random" => {
@@ -214,7 +214,10 @@ pub fn sync_op(op: &str, a: &Value) -> Value {
             timer(a.get("id").and_then(|v| v.as_u64()).unwrap_or(0), a.get("ms").and_then(|v| v.as_u64()).unwrap_or(0));
             ok(Value::Null)
         }
-        _ => err(format!("unknown host op {op}")),
+        _ => match op.strip_prefix("ui.") {
+            Some(call) => crate::ui::op(call, a).map(ok).unwrap_or_else(err),
+            None => err(format!("unknown host op {op}")),
+        },
     }
 }
 
@@ -299,49 +302,50 @@ pub fn spawn_child(a: &Value) -> Value {
                     Ok(n) => send(&tx, json!({ "ev": ev, "id": id, "b64": b64(&buf[..n]) })),
                 }
             }
-        });
+        })
     };
+    let mut pumps = Vec::new();
     if let Some(o) = out.take() {
-        pump(Box::new(o), "stdout");
+        pumps.push(pump(Box::new(o), "stdout"));
     }
     if let Some(e) = errs.take() {
-        pump(Box::new(e), "stderr");
+        pumps.push(pump(Box::new(e), "stderr"));
     }
     let pid = child.id();
     HOST.with(|h| {
         if let Some(st) = h.borrow_mut().as_mut() {
-            st.procs.insert(id, Proc { child, stdin, done: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)) });
+            st.procs.insert(id, Proc { child, stdin });
         }
     });
-    // Poll for exit on the JS thread (the Child lives in the table there) until it is reaped.
-    let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let watch = done.clone();
-    let tx = sender().expect("host installed");
-    HOST.with(|h| {
-        if let Some(st) = h.borrow_mut().as_mut() {
-            if let Some(p) = st.procs.get_mut(&id) {
-                p.done = done;
+    // One thread sleeps in the kernel until the child ends, so a running helper costs no wakeups.
+    // It leaves the child unreaped (WNOWAIT): the JS thread reaps it, so a kill() from there can
+    // never reach a process that has taken over the same pid. As in Node, `exit` comes first and
+    // `close` only after everything the child wrote has been delivered.
+    std::thread::spawn(move || {
+        let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+        loop {
+            let r = unsafe { libc::waitid(libc::P_PID, pid as libc::id_t, &mut info, libc::WEXITED | libc::WNOWAIT) };
+            if r == 0 || std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+                break;
             }
         }
-    });
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        if watch.load(std::sync::atomic::Ordering::SeqCst) {
-            break;
+        send(&tx, json!({ "ev": "ended", "id": id }));
+        for p in pumps {
+            let _ = p.join();
         }
-        send(&tx, json!({ "ev": "poll", "id": id }));
+        send(&tx, json!({ "ev": "close", "id": id }));
     });
     ok(json!({ "id": id, "pid": pid }))
 }
 
-/// Called on the JS thread when a "reap" delivery arrives: report exit if the child has ended.
+/// Called on the JS thread when an "ended" delivery arrives: reap the child and report its exit.
 pub fn reap(id: u64) -> Option<Value> {
     HOST.with(|h| {
         let mut b = h.borrow_mut();
         let st = b.as_mut()?;
         let p = st.procs.get_mut(&id)?;
-        match p.child.try_wait() {
-            Ok(Some(status)) => {
+        match p.child.wait() {
+            Ok(status) => {
                 use std::os::unix::process::ExitStatusExt;
                 let code = status.code();
                 let signal = status.signal().map(|s| match s {
@@ -350,7 +354,6 @@ pub fn reap(id: u64) -> Option<Value> {
                     libc::SIGHUP => "SIGHUP",
                     _ => "SIGTERM",
                 });
-                p.done.store(true, std::sync::atomic::Ordering::SeqCst);
                 st.procs.remove(&id);
                 Some(json!({ "ev": "exit", "id": id, "code": code, "signal": signal }))
             }
@@ -359,13 +362,70 @@ pub fn reap(id: u64) -> Option<Value> {
     })
 }
 
-/// Timer: fires one delivery after `ms`.
+/// Every timer of every engine waits on one thread, which sleeps until the next deadline.
+/// Equal deadlines fire in the order they were set, as in Node.
+struct Due {
+    at: std::time::Instant,
+    seq: u64,
+    id: u64,
+    tx: Sender<Job>,
+}
+impl PartialEq for Due {
+    fn eq(&self, o: &Self) -> bool {
+        self.seq == o.seq
+    }
+}
+impl Eq for Due {}
+impl PartialOrd for Due {
+    fn partial_cmp(&self, o: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Due {
+    // Reversed: BinaryHeap pops its greatest, and the soonest must come out first.
+    fn cmp(&self, o: &Self) -> std::cmp::Ordering {
+        (o.at, o.seq).cmp(&(self.at, self.seq))
+    }
+}
+struct Timers {
+    heap: std::collections::BinaryHeap<Due>,
+    seq: u64,
+}
+static TIMERS: std::sync::Mutex<Option<Timers>> = std::sync::Mutex::new(None);
+static TIMER_SET: std::sync::Condvar = std::sync::Condvar::new();
+
 pub fn timer(id: u64, ms: u64) {
     let Some(tx) = sender() else { return };
-    std::thread::spawn(move || {
-        std::thread::sleep(std::time::Duration::from_millis(ms));
-        send(&tx, json!({ "ev": "timer", "id": id }));
-    });
+    let mut g = TIMERS.lock().unwrap();
+    if g.is_none() {
+        *g = Some(Timers { heap: Default::default(), seq: 0 });
+        std::thread::Builder::new().name("cora-timers".into()).spawn(run_timers).expect("spawn timer thread");
+    }
+    let t = g.as_mut().unwrap();
+    t.seq += 1;
+    let due = Due { at: std::time::Instant::now() + std::time::Duration::from_millis(ms), seq: t.seq, id, tx };
+    let soonest = t.heap.peek().is_none_or(|d| due.at < d.at);
+    t.heap.push(due);
+    if soonest {
+        TIMER_SET.notify_one();
+    }
+}
+
+fn run_timers() {
+    let mut g = TIMERS.lock().unwrap();
+    loop {
+        let now = std::time::Instant::now();
+        let t = g.as_mut().expect("set before this thread starts");
+        while t.heap.peek().is_some_and(|d| d.at <= now) {
+            let d = t.heap.pop().unwrap();
+            send(&d.tx, json!({ "ev": "timer", "id": d.id }));
+        }
+        let wait = t.heap.peek().map(|d| d.at.saturating_duration_since(now));
+        g = match wait {
+            Some(w) => TIMER_SET.wait_timeout(g, w).unwrap().0,
+            None => TIMER_SET.wait(g).unwrap(),
+        };
+    }
 }
 
 // ---- HTTP -------------------------------------------------------------------------------
@@ -535,6 +595,12 @@ fn curl_request(url: &str, method: &str, headers: &[(String, String)], body: &[u
     let status: u16 = String::from_utf8_lossy(&data[cut + 1..]).trim().parse().map_err(|_| "bad status")?;
     data.truncate(cut);
     Ok((status, json!({}), data))
+}
+
+fn total_memory() -> u64 {
+    let (mut bytes, mut len) = (0u64, std::mem::size_of::<u64>());
+    unsafe { libc::sysctlbyname(c"hw.memsize".as_ptr(), (&mut bytes as *mut u64).cast(), &mut len, std::ptr::null_mut(), 0) };
+    bytes
 }
 
 /// Interpreter used for `process.execPath` (shebang stubs in the suites). CORA_NODE wins;

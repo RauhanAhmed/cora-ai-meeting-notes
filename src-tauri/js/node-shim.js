@@ -209,7 +209,7 @@
     arch: function () { return info().arch === 'aarch64' ? 'arm64' : 'x64'; },
     platform: function () { return 'darwin'; },
     cpus: function () { return new Array(info().cpus).fill({ model: '', speed: 0 }); },
-    totalmem: function () { return 0; },
+    totalmem: function () { return info().totalmem; },
     release: function () { return ''; },
     EOL: '\n',
   };
@@ -253,8 +253,16 @@
     return true;
   };
   Readable.prototype._push = function (bytes) {
-    this.push(this._enc === 'utf8' || this._enc === 'utf-8' ? utf8String(bytes) : new Buffer(bytes));
+    if (this._enc !== 'utf8' && this._enc !== 'utf-8') { this.push(new Buffer(bytes)); return; }
+    // A read can end inside a character (Hindi takes three bytes each): keep its start for the next one.
+    if (this._part) { var all = new Uint8Array(this._part.length + bytes.length); all.set(this._part); all.set(bytes, this._part.length); bytes = all; this._part = null; }
+    var end = bytes.length, i = end - 1;
+    while (i >= 0 && i > end - 4 && (bytes[i] & 0xc0) === 0x80) i--;
+    if (i >= 0 && bytes[i] >= 0xc0 && i + (bytes[i] >= 0xf0 ? 4 : bytes[i] >= 0xe0 ? 3 : 2) > end) end = i;
+    if (end < bytes.length) { this._part = bytes.slice(end); bytes = bytes.slice(0, end); }
+    if (bytes.length) this.push(utf8String(bytes));
   };
+  Readable.prototype._finish = function () { if (this._ended) return; if (this._part) { this._part = null; this.push('\ufffd'); } this.push(null); };
   Readable.prototype.pipe = function (dest) {
     this.on('data', function (c) { dest.write(c); });
     this.on('end', function () { dest.end(); });
@@ -376,7 +384,7 @@
   function request(url, opts, cb) {
     if (typeof url === 'object' && url !== null && !(url instanceof String)) {
       if (typeof url.href === 'string') url = url.href;
-      else url = (url.protocol || 'http:') + '//' + (url.hostname || url.host || '127.0.0.1') + (url.port ? ':' + url.port : '') + (url.path || '/');
+      else { if (typeof opts === 'function') cb = opts; opts = url; url = (url.protocol || 'http:') + '//' + (url.hostname || url.host || '127.0.0.1') + (url.port ? ':' + url.port : '') + (url.path || '/'); }
     }
     if (typeof opts === 'function') { cb = opts; opts = {}; }
     var req = new ClientRequest(String(url), (opts && opts.method) || 'GET', cb);
@@ -400,7 +408,7 @@
       end: function () { call('child.end', { id: cp._id }); },
     });
     cp.exitCode = null; cp.signalCode = null;
-    cp.kill = function (sig) { if (cp._id && cp.exitCode === null) call('child.kill', { id: cp._id, signal: sig || 'SIGTERM' }); return true; };
+    cp.kill = function (sig) { if (cp._id && cp.exitCode === null && cp.signalCode === null) call('child.kill', { id: cp._id, signal: sig || 'SIGTERM' }); return true; };
     var r;
     try {
       r = call('child.spawn', { cmd: cmd, args: args, cwd: opts.cwd, env: opts.env });
@@ -502,7 +510,7 @@
     var module = { exports: {}, filename: file };
     cache[file] = module;
     if (/\.json$/.test(file)) { module.exports = JSON.parse(src); return module.exports; }
-    var fn = new Function('module', 'exports', 'require', '__filename', '__dirname', src);
+    var fn = new Function('module', 'exports', 'require', '__filename', '__dirname', src + '\n//# sourceURL=' + file);
     fn.call(module.exports, module, module.exports, makeRequire(dirname(file)), file, dirname(file));
     return module.exports;
   }
@@ -529,6 +537,18 @@
     };
   }
 
+  // The parts of URL the shared modules read (web and file addresses).
+  function URL(text) {
+    var m = /^([a-z][a-z0-9+.-]*:)(?:\/\/(?:([^\/?#@]*)@)?(\[[^\]]*\]|[^\/?#:]*)(?::(\d*))?)?([^?#]*)(\?[^#]*)?(#.*)?$/i.exec(String(text).trim());
+    if (!m || (/^(https?|ws|wss):$/i.test(m[1]) && !m[3])) throw new TypeError('Invalid URL');
+    this.protocol = m[1].toLowerCase(); this.hostname = (m[3] || '').toLowerCase(); this.port = m[4] || '';
+    this.host = this.hostname + (this.port ? ':' + this.port : '');
+    this.pathname = m[5] || (this.hostname ? '/' : ''); this.search = m[6] && m[6] !== '?' ? m[6] : ''; this.hash = m[7] && m[7] !== '#' ? m[7] : '';
+    this.origin = this.protocol + '//' + this.host;
+    this.href = this.protocol + (m[3] !== undefined ? '//' + (m[2] ? m[2] + '@' : '') + this.host : '') + this.pathname + this.search + this.hash;
+  }
+  URL.prototype.toString = function () { return this.href; };
+  if (!global.URL) global.URL = URL;
   global.global = global;
   // Stack traces in JSC omit the "Name: message" header that Node prints; add it so logs match.
   (function () {
@@ -588,6 +608,8 @@
     } else if (ev === 'stdout' || ev === 'stderr') {
       var cp = procs[msg.id];
       if (cp) cp[ev]._push(fromB64(msg.b64));
+    } else if (ev === 'ui') {
+      global.__fromShell(msg);
     } else if (ev === 'req') {
       deliverReq(msg);
     } else if (ev === 'res') {
@@ -606,7 +628,10 @@
       if (rq2) { delete pendingReq[msg.id]; rq2.emit('error', new Error(msg.message)); }
     } else if (ev === 'exit') {
       var p = procs[msg.id];
-      if (p) { delete procs[msg.id]; p.exitCode = msg.code; p.signalCode = msg.signal || null; p.emit('exit', msg.code, msg.signal); p.emit('close', msg.code, msg.signal); }
+      if (p) { p.exitCode = msg.code; p.signalCode = msg.signal || null; p.emit('exit', msg.code, p.signalCode); }
+    } else if (ev === 'close') {
+      var c = procs[msg.id];
+      if (c) { delete procs[msg.id]; c.stdout._finish(); c.stderr._finish(); c.emit('close', c.exitCode, c.signalCode); }
     }
   };
   global.__log = function (level, text) { host('log', JSON.stringify({ level: level, text: text })); };

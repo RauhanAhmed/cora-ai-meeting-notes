@@ -30,6 +30,7 @@ impl Engine {
                 let ctx = JSGlobalContextCreate(std::ptr::null());
                 host::install(tx_for_host.clone());
                 register_host(ctx);
+                report_lost_rejections(ctx);
                 for job in rx {
                     match job {
                         Job::Eval(src, reply) => {
@@ -42,6 +43,20 @@ impl Engine {
             })
             .expect("spawn js thread");
         Engine { tx }
+    }
+
+    /// Hand a message to the JS side without waiting for it.
+    pub fn deliver(&self, msg: serde_json::Value) {
+        let _ = self.tx.send(Job::Deliver(msg.to_string()));
+    }
+
+    /// Run Cora's main process, src/main.js, with js/electron.js as its `electron`.
+    pub fn boot(&self, root: &std::path::Path) -> Result<(), String> {
+        let js = root.join("src-tauri/js");
+        self.eval(&format!("globalThis.__LIB = {:?};", js.join("lib")))?;
+        self.eval(include_str!("../../js/node-shim.js"))?;
+        self.eval(&format!("globalThis.__electron = require({:?}); require({:?}); 0", js.join("electron.js"), root.join("src/main.js")))?;
+        Ok(())
     }
 
     /// Evaluate a script and return the result as a string (or the exception text).
@@ -78,6 +93,29 @@ unsafe extern "C" fn host_cb(
     v
 }
 
+/// A promise that failed with nobody listening is logged, as Node does. JavaScriptCore has the
+/// hook but no public header for it, so it is looked up; without it only the log line is missing.
+unsafe fn report_lost_rejections(ctx: JSGlobalContextRef) {
+    type Set = unsafe extern "C" fn(JSGlobalContextRef, JSObjectRef, *mut JSValueRef);
+    unsafe extern "C" fn lost(ctx: JSContextRef, _f: JSObjectRef, _t: JSObjectRef, argc: usize, argv: *const JSValueRef, _e: *mut JSValueRef) -> JSValueRef {
+        let global = JSContextGetGlobalObject(ctx);
+        let name = JSStringCreateWithUTF8CString(cstr("__lost").as_ptr());
+        if argc > 1 {
+            JSObjectSetProperty(ctx, global, name, *argv.add(1) as JSObjectRef, 0, std::ptr::null_mut());
+        }
+        JSStringRelease(name);
+        let _ = eval(ctx as JSGlobalContextRef, "console.error('[Cora] unhandled:', (__lost && __lost.stack) || __lost)");
+        std::ptr::null()
+    }
+    let set = libc::dlsym(libc::RTLD_DEFAULT, c"JSGlobalContextSetUnhandledRejectionCallback".as_ptr());
+    if !set.is_null() {
+        let name = JSStringCreateWithUTF8CString(cstr("lost").as_ptr());
+        let f = JSObjectMakeFunctionWithCallback(ctx, name, lost);
+        JSStringRelease(name);
+        std::mem::transmute::<*mut libc::c_void, Set>(set)(ctx, f, std::ptr::null_mut());
+    }
+}
+
 unsafe fn register_host(ctx: JSGlobalContextRef) {
     let global = JSContextGetGlobalObject(ctx);
     let name = JSStringCreateWithUTF8CString(cstr("__host").as_ptr());
@@ -86,11 +124,11 @@ unsafe fn register_host(ctx: JSGlobalContextRef) {
     JSStringRelease(name);
 }
 
-/// Hand a message to `__deliver` on the JS side. Child "poll" messages are turned into exit
+/// Hand a message to `__deliver` on the JS side. Child "ended" messages are turned into exit
 /// events here, on the JS thread, where the child table lives.
 unsafe fn deliver(ctx: JSGlobalContextRef, json: &str, _tx: &Sender<Job>) {
     let v: serde_json::Value = serde_json::from_str(json).unwrap_or(serde_json::Value::Null);
-    let msg = if v.get("ev").and_then(|e| e.as_str()) == Some("poll") {
+    let msg = if v.get("ev").and_then(|e| e.as_str()) == Some("ended") {
         match v.get("id").and_then(|i| i.as_u64()).and_then(host::reap) {
             Some(exit) => exit.to_string(),
             None => return,
@@ -98,7 +136,9 @@ unsafe fn deliver(ctx: JSGlobalContextRef, json: &str, _tx: &Sender<Job>) {
     } else {
         json.to_string()
     };
-    let _ = eval(ctx, &format!("if (typeof __deliver === 'function') __deliver({msg});"));
+    if let Err(e) = eval(ctx, &format!("if (typeof __deliver === 'function') __deliver({msg});")) {
+        eprintln!("[js] uncaught: {e}");
+    }
 }
 
 unsafe fn eval(ctx: JSGlobalContextRef, src: &str) -> Result<String, String> {
@@ -201,5 +241,50 @@ mod debug_tests {
         let e = super::Engine::start();
         let r = super::run_suite(&e, &lib, &file).unwrap_or_else(|e| e);
         println!("DEBUG {r}");
+    }
+}
+
+#[cfg(test)]
+mod host_tests {
+    use super::*;
+
+    /// Runs `body` (an async function's body) in a fresh engine and returns what it returned, as JSON.
+    fn js(body: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("cora-host-{}-{:?}", std::process::id(), std::thread::current().id()).replace(['(', ')'], ""));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("case.js");
+        std::fs::write(&file, format!("require('node:test')('case', async () => {{ const r = await (async () => {{ {body} }})(); throw new Error('=' + JSON.stringify(r)); }});")).unwrap();
+        let out = run_suite(&Engine::start(), &format!("{}/js/lib", env!("CARGO_MANIFEST_DIR")), file.to_str().unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        v["failures"][0]["error"].as_str().unwrap_or(&out).trim_start_matches('=').to_string()
+    }
+
+    #[test]
+    fn timers_fire_by_deadline_then_in_the_order_they_were_set() {
+        assert_eq!(js("const o = []; setTimeout(() => o.push('late'), 60); for (let i = 0; i < 50; i++) setTimeout(() => o.push(i), 20); \
+                       const gone = setTimeout(() => o.push('cleared'), 30); clearTimeout(gone); await new Promise(r => setTimeout(r, 120)); \
+                       return o.length === 51 && o.slice(0, 50).every((v, i) => v === i) && o[50];"), "\"late\"");
+    }
+
+    #[test]
+    fn a_child_ends_with_exit_then_close_after_all_its_output() {
+        assert_eq!(js("const { spawn } = require('child_process'); const c = spawn('/bin/sh', ['-c', 'exit 3']); const o = []; let n = 0; \
+                       const big = spawn('/bin/sh', ['-c', 'head -c 300000 /dev/zero | tr \"\\\\\\\\0\" x']); big.stdout.on('data', d => { n += d.length; }); \
+                       c.on('exit', code => o.push('exit' + code)); c.stdout.on('end', () => o.push('end')); \
+                       await Promise.all([new Promise(r => c.on('close', code => { o.push('close' + code); r(); })), new Promise(r => big.on('close', r))]); \
+                       return [o.join(), n];"), "[\"exit3,end,close3\",300000]");
+    }
+
+    #[test]
+    fn hindi_split_between_two_reads_stays_whole() {
+        assert_eq!(js("const c = require('child_process').spawn('/bin/sh', ['-c', \"printf '\\\\340\\\\244'; sleep 0.2; printf '\\\\250 ok'\"]); let s = ''; \
+                       c.stdout.setEncoding('utf8'); c.stdout.on('data', d => { s += d; }); await new Promise(r => c.on('close', r)); return s;"), "\"न ok\"");
+    }
+
+    #[test]
+    fn a_killed_child_reports_its_signal() {
+        assert_eq!(js("const c = require('child_process').spawn('/bin/sleep', ['30']); setTimeout(() => c.kill(), 20); \
+                       return new Promise(r => c.on('close', (code, sig) => r([code, sig])));"), "[null,\"SIGTERM\"]");
     }
 }
