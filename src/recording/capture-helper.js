@@ -82,6 +82,7 @@ function parseHelperLine(raw) {
   if (line === 'STATUS: MIC_UNMUTED') return { type: 'muteStatus', muted: false };
   if (line === 'MIC_ON') return { type: 'micOn' };
   if (line === 'MIC_OFF') return { type: 'micOff' };
+  if (/^MIC_APPS( |$)/.test(line)) return { type: 'micApps', apps: line.slice(8).trim().split(',').filter(Boolean) };
   return null;
 }
 
@@ -144,6 +145,7 @@ function createCaptureHelperFactory(bins, dirs, { exitTimeoutMs = EXIT_TIMEOUT_M
       handle.emit('event', { type: 'error', message: err.message });
       if (!capture.pid) emitExit(-1, null);
     });
+    capture.stdin?.on?.('error', () => {});   // it may end first; its exit says so
     let speaker = null;
     let anchor = null;
     // dual-capture prints this at the audio file's 0:00. speaker-watch started
@@ -247,26 +249,54 @@ function listAudioDevices(captureBin, { timeoutMs = LIST_TIMEOUT_MS } = {}) {
   });
 }
 
-// mic-watch: MIC_ON / MIC_OFF lines -> callbacks. Returns a stop function.
-function startMicWatch(binPath, { onMicOn, onMicOff }) {
-  let proc;
-  try {
-    proc = spawn(binPath);
-  } catch (err) {
-    console.error('mic-watch failed to start:', err.message);
-    return () => {};
+// mic-watch: MIC_ON / MIC_OFF / MIC_APPS lines -> callbacks. One that ends is started again, later each
+// time it does so soon: without it no call is noticed at once. Returns a stop function.
+const MIC_WATCH_RETRY_MS = [1000, 5000, 30000, 120000];
+
+function startMicWatch(binPath, { onMicOn, onMicOff, onMicApps = () => {} }, { retryMs = MIC_WATCH_RETRY_MS } = {}) {
+  let proc = null;
+  let rl = null;
+  let timer = null;
+  let stopped = false;
+  let fails = 0;
+
+  function run() {
+    timer = null;
+    const startedAt = Date.now();
+    let over = false;
+    const ended = (why) => {
+      if (over || stopped) return;
+      over = true;
+      if (rl) rl.close();
+      if (Date.now() - startedAt > 60000) fails = 0;
+      console.error(`mic-watch ended (${why}); starting it again`);
+      timer = setTimeout(run, retryMs[Math.min(fails, retryMs.length - 1)]);
+      if (timer.unref) timer.unref();
+      fails += 1;
+    };
+    try {
+      proc = spawn(binPath);
+    } catch (err) {
+      ended(err.message);
+      return;
+    }
+    proc.on('error', (err) => { if (!proc.pid) ended(err.message); });
+    proc.once('exit', (code, signal) => ended(signal || `exit ${code}`));
+    rl = readline.createInterface({ input: proc.stdout });
+    rl.on('line', (line) => {
+      const ev = parseHelperLine(line);
+      if (!ev) return;
+      if (ev.type === 'micOn') onMicOn();
+      else if (ev.type === 'micOff') onMicOff();
+      else if (ev.type === 'micApps') onMicApps(ev.apps);
+    });
   }
-  proc.on('error', (err) => console.error('mic-watch failed to start:', err.message));
-  const rl = readline.createInterface({ input: proc.stdout });
-  rl.on('line', (line) => {
-    const ev = parseHelperLine(line);
-    if (!ev) return;
-    if (ev.type === 'micOn') onMicOn();
-    else if (ev.type === 'micOff') onMicOff();
-  });
+  run();
   return () => {
-    rl.close();
-    proc.kill();
+    stopped = true;
+    clearTimeout(timer);
+    if (rl) rl.close();
+    if (proc) proc.kill();
   };
 }
 

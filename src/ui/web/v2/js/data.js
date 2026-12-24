@@ -11,8 +11,15 @@ function onStoreChange(fn){ listeners.push(fn); }
 function storeChanged(){ listeners.forEach(fn => { try{ fn(store); }catch(error){ console.error(error); } }); }
 
 let pollTimer = null;
+let processingIds = '';
 async function refreshMeetings(){
-  const data = await api('/api/dashboard');
+  let data;
+  try{ data = await api('/api/dashboard'); }
+  catch(error){   // busy or starting: ask again, or the list stands still for good
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(() => refreshMeetings().catch(() => {}), document.hidden ? 20000 : 5000);
+    throw error;
+  }
   store.recordings = data.recordings || [];
   store.storage = data.storage || null;
   store.loaded = true;
@@ -22,6 +29,11 @@ async function refreshMeetings(){
   const processing = store.recordings.some(r => PENDING.has(r.analysis_stage) && !['recording', 'paused'].includes(r.analysis_stage));
   if(processing || store.recordings.some(r => PENDING.has(r.analysis_stage) || r.continuation_status)) pollTimer = setTimeout(() => refreshMeetings().catch(() => {}), processing && !document.hidden ? 3000 : 20000);
   storeChanged();
+  // A meeting that finished may have brought suggestions.
+  const now = store.recordings.filter(r => r.analysis_stage === 'processing').map(r => r.id);
+  const finished = processingIds.split(' ').some(id => id && !now.includes(id));
+  processingIds = now.join(' ');
+  if(finished){ refreshSuggestedCount(); refreshAppSurfaces(); }
 }
 // Hidden, the list is followed slowly: catch up when the window is back.
 if(typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if(!document.hidden && pollTimer) refreshMeetings().catch(() => {}); });
@@ -51,13 +63,20 @@ const liveMeeting = () => store.recordings.find(r => r.analysis_stage === 'recor
 
 // ---- Recording session (main process); the floater, Call prompt and menu bar are unchanged ----
 const electron = () => window.electronAPI || null;
-let recordingStartedAt = null;
+let recordingStartedAt = null;   // of the part being recorded; null when it began before this window
+let recordedMs = 0;              // before it: Pause ends a part
+let stateKnown = false;
 let openLiveOnStart = false;
 function setRecordingState(state){
   const was = store.recording;
   store.recording = state || 'idle';
-  if(store.recording === 'recording' && was !== 'recording' && !recordingStartedAt) recordingStartedAt = Date.now();
-  if(store.recording === 'idle' || store.recording === 'processing') recordingStartedAt = null;
+  const now = Date.now();
+  if(store.recording === 'recording'){
+    if(stateKnown && was !== 'recording') recordingStartedAt = now;
+  }else if(store.recording === 'paused'){
+    if(was === 'recording'){ recordedMs = elapsedMs(now); recordingStartedAt = null; }
+  }else{ recordingStartedAt = null; recordedMs = 0; }
+  stateKnown = true;
   storeChanged();
   if(store.recording !== was) refreshMeetings().then(() => {
     if(store.recording === 'recording' && openLiveOnStart){ openLiveOnStart = false; const live = liveMeeting(); if(live) go('meeting', { id: live.id, focus: 'notepad' }); }
@@ -79,10 +98,14 @@ async function controlRecording(verb){
   if(!fn){ toast('Recording is only available in the Cora app.', true); return; }
   try{ await fn(); }catch(error){ toast(error.message || `Could not ${verb} recording.`, true); }
 }
+function elapsedMs(now){
+  if(recordingStartedAt) return recordedMs + now - recordingStartedAt;
+  const since = new Date(liveMeeting()?.recorded_at || NaN).getTime();
+  return recordedMs || (Number.isNaN(since) ? 0 : Math.max(0, now - since));
+}
 function recordingElapsed(){
-  const live = liveMeeting();
-  const start = recordingStartedAt || (live?.recorded_at ? new Date(live.recorded_at).getTime() : null);
-  return start ? fmtDuration(Math.max(0, (Date.now() - start) / 1000)) : '';
+  const ms = store.recording === 'paused' ? recordedMs : elapsedMs(Date.now());
+  return ms ? fmtDuration(ms / 1000) : '';
 }
 function watchRecordingState(){
   const e = electron();

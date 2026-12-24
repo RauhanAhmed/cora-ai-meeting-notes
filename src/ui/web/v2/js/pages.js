@@ -163,9 +163,11 @@ addEventListener('click', async event => {
   }
   const done = t.closest('[data-item-done]');
   if(done){
+    if(done.dataset.busy) return;
+    done.dataset.busy = '1';
     const checked = done.getAttribute('aria-checked') === 'true';
     try{ await api(`/api/action-items/${encodeURIComponent(done.dataset.itemDone)}`, { method: 'POST', body: JSON.stringify({ done: !checked }) }); trackAction('tick_todo'); go('page', shell.params, { push: false }); }
-    catch(error){ toast(error.message, true); }
+    catch(error){ toast(error.message, true); delete done.dataset.busy; }
     return;
   }
   const bulk = t.closest('[data-page-bulk]');
@@ -178,7 +180,7 @@ addEventListener('click', async event => {
 addEventListener('input', event => { if(event.target.id === 'memorySearch') drawMemoryRows(); });
 addEventListener('keydown', async event => {
   const input = event.target.closest?.('[data-merge-term]');
-  if(!input || event.key !== 'Enter' || !input.value.trim()) return;
+  if(!input || composing(event) || event.key !== 'Enter' || !input.value.trim()) return;
   try{ await api('/api/memory/terms/merge', { method: 'POST', body: JSON.stringify({ primary: input.value.trim(), duplicate: input.dataset.mergeTerm }) }); toast(`Merged “${input.dataset.mergeTerm}” into “${input.value.trim()}”.`); go('memory', {}, { push: false }); }
   catch(error){ toast(error.message, true); }
 });

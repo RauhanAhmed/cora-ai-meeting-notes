@@ -1,6 +1,7 @@
 import Foundation
 import Cocoa
 import ApplicationServices
+import CoreAudio
 
 // Cora Native Accessibility Speaker Watcher
 // Monitors active meeting applications (Google Meet in Chrome/Brave/Edge/Safari, Zoom, Teams, Slack)
@@ -865,7 +866,7 @@ func scanBrowserGoogleMeet(browserName: String, into reading: inout TileReading)
 }
 }
 
-// The one-shot probe walks Slack's whole AX tree under a hard 1.5 s timeout:
+// The one-shot probe walks Slack's whole AX tree under a hard 4 s timeout:
 // past this deadline the walk stops and the probe exits non-zero (a failed
 // check for the caller, never "no huddle"). nil = no deadline (the watcher).
 var probeDeadline: Date? = nil
@@ -907,7 +908,9 @@ struct HuddleSearch<Node> {
 }
 
 let huddleQuestion = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXChildrenAttribute] as CFArray
+var probeNodes = 0
 let slackHuddleSearch = HuddleSearch<AXUIElement>(read: { element in
+    probeNodes += 1
     var ref: CFArray?
     let result = AXUIElementCopyMultipleAttributeValues(element, huddleQuestion, AXCopyMultipleAttributeOptions(), &ref)
     if result == .cannotComplete { probeTimedOut = true }
@@ -1047,10 +1050,22 @@ func scanMeetingApps() {
 // root with a leave control), answered once as a single JSON line, then exit.
 // {"ax":"ok"|"untrusted","zoomMeeting":bool,"slackHuddle":bool}. "untrusted" =
 // Accessibility is not granted (AXError -25211 / apiDisabled), so the caller
-// falls back to process-only. The caller enforces the 1.5 s hard timeout.
+// falls back to process-only. The caller enforces the 4 s hard timeout.
+/// Whether any app uses the default microphone. Without one there is no huddle to look for.
+func microphoneInUse() -> Bool {
+    var device = AudioDeviceID(0), size = UInt32(MemoryLayout<AudioDeviceID>.size)
+    var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice, mScope: kAudioObjectPropertyScopeGlobal,
+                                             mElement: kAudioObjectPropertyElementMain)
+    guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &device) == noErr else { return true }
+    var running: UInt32 = 0
+    size = UInt32(MemoryLayout<UInt32>.size)
+    address.mSelector = kAudioDevicePropertyDeviceIsRunningSomewhere
+    return AudioObjectGetPropertyData(device, &address, 0, nil, &size, &running) != noErr || running != 0
+}
+
 func runProbe() -> Never {
     let started = Date()
-    probeDeadline = started.addingTimeInterval(1.2)
+    probeDeadline = started.addingTimeInterval(3.2)
     AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)   // for every element; the default is 6 s
     var zoomMeeting = false
     var slackHuddle = false
@@ -1075,7 +1090,14 @@ func runProbe() -> Never {
         // The huddle's own window first: it is small, and its title says what it is.
         if isSlack {
             let ordered = titled.filter { $0.1.lowercased().contains("huddle") } + titled.filter { !$0.1.lowercased().contains("huddle") }
-            slackHuddle = ordered.contains { slackHuddleSearch.found(in: $0.0) }
+            var largest = 0
+            slackHuddle = ordered.contains { probeNodes = 0; defer { largest = max(largest, probeNodes) }; return slackHuddleSearch.found(in: $0.0) }
+            // Slack shows its windows' contents only once asked, some 2 s later. Until then they look empty,
+            // which says nothing about a huddle: ask, and let this check count as failed.
+            if !slackHuddle && !titled.isEmpty && largest <= TreeWaker.emptyTreeNodes && microphoneInUse() {
+                AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, true as CFTypeRef)
+                probeTimedOut = true
+            }
         }
     }
     let elapsedMs = Int(Date().timeIntervalSince(started) * 1000)

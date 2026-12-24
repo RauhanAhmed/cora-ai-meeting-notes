@@ -1,6 +1,7 @@
 let isPaused = false;
 let isMicMuted = false;
-let startTimeMs = Date.now();
+let startTimeMs = Date.now();   // of the part being recorded
+let recordedMs = 0;             // before it: Pause ends a part
 let drawerOpen = false;
 
 function showToast(msg) {
@@ -12,7 +13,7 @@ function showToast(msg) {
 
 function updateTimer() {
   if (isPaused) return;
-  const elapsed = Math.max(0, Math.floor((Date.now() - startTimeMs) / 1000));
+  const elapsed = Math.max(0, Math.floor((recordedMs + Date.now() - startTimeMs) / 1000));
   const mins = String(Math.floor(elapsed / 60)).padStart(2, '0');
   const secs = String(elapsed % 60).padStart(2, '0');
   document.getElementById('timer').textContent = `${mins}:${secs}`;
@@ -105,6 +106,7 @@ if (window.electronAPI) {
     window.electronAPI.onRecordingInfo((info) => {
       if (info && info.started_at) {
         startTimeMs = new Date(info.started_at).getTime() || Date.now();
+        recordedMs = info.recorded_ms || 0;
       }
     });
   }
@@ -204,8 +206,9 @@ document.getElementById('btnSnap')?.addEventListener('click', async () => {
 });
 
 btnMute?.addEventListener('click', async () => {
-  if (window.electronAPI?.toggleMuteMic) {
-    const res = await window.electronAPI.toggleMuteMic(!isMicMuted);
+  if (window.electronAPI?.toggleMuteMic && !btnMute.disabled) {
+    btnMute.disabled = true;   // a second click before the answer would ask for the same again
+    const res = await window.electronAPI.toggleMuteMic(!isMicMuted).finally(() => { btnMute.disabled = false; });
     updateMuteUI(res?.isMuted ?? !isMicMuted);
     showToast(isMicMuted ? 'Microphone muted' : 'Microphone unmuted');
   }
@@ -221,9 +224,11 @@ document.getElementById('btnPause')?.addEventListener('click', async () => {
   }
 });
 
-document.getElementById('btnStop')?.addEventListener('click', async () => {
-  if (window.electronAPI?.stopRecording) {
-    await window.electronAPI.stopRecording();
+document.getElementById('btnStop')?.addEventListener('click', async (e) => {
+  const button = e.currentTarget;
+  if (window.electronAPI?.stopRecording && !button.disabled) {
+    button.disabled = true;
+    await window.electronAPI.stopRecording().finally(() => { button.disabled = false; });
   }
 });
 
@@ -284,8 +289,10 @@ function toggleNoteDrawer(open) {
 document.getElementById('btnNote')?.addEventListener('click', () => toggleNoteDrawer());
 
 noteInput?.addEventListener('keydown', async (e) => {
+  if (e.isComposing || e.keyCode === 229) return;   // Enter that picks a word in an input method
   if (e.key === 'Enter') {
     const text = noteInput.value.trim();
+    noteInput.value = '';
     if (text) {
       const timestamp = document.getElementById('timer').textContent;
       const formatted = `[${timestamp}] ${text}`;

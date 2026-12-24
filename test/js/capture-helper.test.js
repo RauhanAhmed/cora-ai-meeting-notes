@@ -1,7 +1,10 @@
 // The Capture helper stdout grammar, parsed in one place.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseHelperLine } = require('../../src/recording/capture-helper');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { parseHelperLine, startMicWatch } = require('../../src/recording/capture-helper');
 
 test('audio level line becomes a level event', () => {
   assert.deepEqual(parseHelperLine('AUDIO_LEVEL mic=-12.5 sys=-60.0'), { type: 'level', mic: -12.5, sys: -60 });
@@ -43,9 +46,6 @@ test('chatter is ignored', () => {
 });
 
 // The real adapter, against stand-in helper scripts (no Swift binaries).
-const fs = require('fs');
-const os = require('os');
-const path = require('path');
 const { createCaptureHelperFactory, listAudioDevices } = require('../../src/recording/capture-helper');
 
 // A stand-in helper: a Node script, so signal handling is predictable.
@@ -192,4 +192,16 @@ test('real adapter: speaker-watch is told when the audio file starts', async () 
   assert.equal(word, 'ANCHOR');
   assert.ok(Number(epoch) >= before && Number(epoch) <= Date.now() / 1000);
   await helper.stop();
+});
+
+test('mic-watch: the apps on the microphone are passed on, and one that dies is started again', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cora-mic-'));
+  const bin = path.join(dir, 'mic-watch');
+  fs.writeFileSync(bin, '#!/bin/sh\necho "MIC_APPS com.a.b,com.c.d"\necho "MIC_APPS "\nexit 3\n', { mode: 0o755 });
+  const seen = [];
+  const stop = startMicWatch(bin, { onMicOn() {}, onMicOff() {}, onMicApps: (a) => seen.push(a) }, { retryMs: [20] });
+  for (let i = 0; i < 200 && seen.length < 4; i++) await new Promise((r) => setTimeout(r, 20));
+  stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+  assert.deepEqual(seen.slice(0, 4), [['com.a.b', 'com.c.d'], [], ['com.a.b', 'com.c.d'], []]);
 });

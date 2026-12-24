@@ -513,7 +513,10 @@ def cora_search_meetings(query: str, search_in: str = "all", limit: int = 15) ->
         search_in: Scope: 'all', 'transcripts', 'summaries', 'coaching', or 'notes'.
         limit: Maximum results to return (default 15).
     """
-    query_lower = query.lower()
+    query_lower = query.strip().lower()
+    if not query_lower:   # it would match, and hand over, everything
+        raise Unavailable("Give a word or phrase to search for.")
+    limit = max(1, min(int(limit), 100))
     recs = db.get_all_recordings()
     results = []
 

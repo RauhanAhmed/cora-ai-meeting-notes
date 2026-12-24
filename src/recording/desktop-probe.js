@@ -18,7 +18,7 @@ function parseProbeOutput(stdout) {
 }
 
 function createProbeRunner({ bin }) {
-  return function runProbe({ timeoutMs = 1500 } = {}) {
+  return function runProbe({ timeoutMs = 4000 } = {}) {
     if (!bin) return Promise.reject(new Error('no speaker-watch binary configured'));
     return new Promise((resolve, reject) => {
       execFile(bin, ['--probe'], { timeout: timeoutMs, killSignal: 'SIGKILL' }, (error, stdout) => {

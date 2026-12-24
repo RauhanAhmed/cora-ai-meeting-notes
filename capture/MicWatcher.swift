@@ -43,6 +43,62 @@ func emit(_ running: Bool) {
     fflush(stdout)
 }
 
+// ---- which apps use the microphone (macOS 14.2 and later) -------------------------------
+// "MIC_APPS <bundle id>,<bundle id>" at start and on every change, an empty list included. It names the
+// call app at once, whatever its windows show and whichever microphone it uses. Reads flags only: no
+// audio is opened. Helpers without a bundle id (Cora's own recorder) are left out.
+@available(macOS 14.2, *)
+final class MicApps {
+    private var watched: Set<AudioObjectID> = []
+    private var last: String?
+    private var pending = false
+
+    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    }
+    private func processes() -> [AudioObjectID] {
+        var address = Self.address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(system, &address, 0, nil, &size) == noErr, size > 0 else { return [] }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return [] }
+        return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+    }
+    private func usesMic(_ id: AudioObjectID) -> Bool {
+        var address = Self.address(kAudioProcessPropertyIsRunningInput), on: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
+        return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &on) == noErr && on != 0
+    }
+    private func bundle(_ id: AudioObjectID) -> String {
+        var address = Self.address(kAudioProcessPropertyBundleID), size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+        var name: Unmanaged<CFString>?
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &name) == noErr else { return "" }
+        return (name?.takeRetainedValue() as String?) ?? ""
+    }
+    private func soon() {   // one app starting sets off several changes
+        if pending { return }
+        pending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.pending = false; self.refresh() }
+    }
+    private func refresh() {
+        let ids = processes()
+        for id in ids where !watched.contains(id) {
+            var address = Self.address(kAudioProcessPropertyIsRunningInput)
+            AudioObjectAddPropertyListenerBlock(id, &address, DispatchQueue.main) { [weak self] _, _ in self?.soon() }
+        }
+        watched = Set(ids)   // a listener ends with its process
+        let line = Set(ids.filter(usesMic).map(bundle)).filter { !$0.isEmpty && !$0.contains(",") }.sorted().joined(separator: ",")
+        if line == last { return }
+        last = line
+        print("MIC_APPS \(line)")
+        fflush(stdout)
+    }
+    func start() {
+        var address = Self.address(kAudioHardwarePropertyProcessObjectList)
+        AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, DispatchQueue.main) { [weak self] _, _ in self?.soon() }
+        refresh()
+    }
+}
+
 func runningPropertyAddress() -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress(
         mSelector: kAudioDevicePropertyDeviceIsRunningSomewhere,
@@ -50,7 +106,7 @@ func runningPropertyAddress() -> AudioObjectPropertyAddress {
         mElement: kAudioObjectPropertyElementMain)
 }
 
-func subscribe(to deviceID: AudioDeviceID) {
+func subscribe(to deviceID: AudioDeviceID, switched: Bool = false) {
     guard deviceID != kAudioObjectUnknown else { return }
     currentDeviceID = deviceID
     var address = runningPropertyAddress()
@@ -59,7 +115,14 @@ func subscribe(to deviceID: AudioDeviceID) {
     }
     runningListenerBlock = block
     AudioObjectAddPropertyListenerBlock(deviceID, &address, DispatchQueue.main, block)
-    emit(isRunningSomewhere(deviceID))
+    // Just switched to (a headset connecting): the call needs a moment to move over, and an "off" now
+    // would end a recording that goes on.
+    let running = isRunningSomewhere(deviceID)
+    if switched && !running && lastState == true {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { emit(isRunningSomewhere(currentDeviceID)) }
+    } else {
+        emit(running)
+    }
 }
 
 func unsubscribeCurrent() {
@@ -69,6 +132,12 @@ func unsubscribeCurrent() {
     runningListenerBlock = nil
 }
 
+var micApps: AnyObject?
+if #available(macOS 14.2, *) {
+    let apps = MicApps()
+    apps.start()
+    micApps = apps
+}
 subscribe(to: defaultInputDevice())
 
 // The default input device can change (e.g. switching to a headset or
@@ -81,7 +150,7 @@ let defaultDeviceListenerBlock: AudioObjectPropertyListenerBlock = { _, _ in
     let newDevice = defaultInputDevice()
     if newDevice != currentDeviceID {
         unsubscribeCurrent()
-        subscribe(to: newDevice)
+        subscribe(to: newDevice, switched: true)
     }
 }
 AudioObjectAddPropertyListenerBlock(

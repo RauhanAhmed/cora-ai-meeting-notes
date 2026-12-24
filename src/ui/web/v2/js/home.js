@@ -68,13 +68,20 @@ function meetingDays(rows){
   }).join('');
 }
 
+// Written only when it differs: the list is drawn on every poll, and new elements would drop the focus
+// and any click under way.
+function setHtml(host, html){
+  if(host._html === html && host.firstChild) return false;
+  host._html = html; host.innerHTML = html;
+  return true;
+}
 function renderMeetingRows(){
   const host = $('#homeRows'); if(!host) return;
   if(!store.loaded){ host.innerHTML = '<p class="loading"><span class="spin"></span> Loading meetings…</p>'; return; }
   const rows = filteredMeetings();
-  host.innerHTML = rows.length ? meetingDays(rows)
+  setHtml(host, rows.length ? meetingDays(rows)
     : store.recordings.length ? '<div class="empty"><strong>No meetings match.</strong>Try clearing a filter.</div>'
-      : '<div class="empty"><strong>No meetings yet.</strong>Start a new note, or join a call and Cora will offer to record it.</div>';
+      : '<div class="empty"><strong>No meetings yet.</strong>Start a new note, or join a call and Cora will offer to record it.</div>');
   for(const r of rows.filter(x => x.analysis_stage === 'processing')) refreshProgress(r.id);
 }
 
@@ -124,7 +131,7 @@ async function renderHome(host, params = {}){
 function drawHome(){
   const page = $('#homePage'); if(!page) return;
   const focused = document.activeElement?.id === 'homeSearch';
-  page.innerHTML = `${homeControls()}<div id="homeRows"></div>`;
+  setHtml(page, `${homeControls()}<div id="homeRows"></div>`);
   renderMeetingRows();
   if(focused){ const s = $('#homeSearch'); s.focus(); }
 }

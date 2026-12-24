@@ -104,14 +104,24 @@ def get_api_logs_file(req, path: str, query: dict) -> None:
     })
 
 
+_SECRET = re.compile(r"(?i)(bearer\s+|(?:api[_-]?key|token|secret|password|authorization)[\"']?\s*[=:]\s*[\"']?)[^\s&,;\"']+")
+_KEY = re.compile(r"\b(?:AIza[\w-]{20,}|(?:sk|gsk|hf|ghp|xox[bp])[-_][\w-]{16,})")
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+
+
+def _redact(text: str) -> str:
+    """A bundle leaves this Mac: no keys, tokens or addresses of people in it."""
+    return _EMAIL.sub("[email]", _KEY.sub("[redacted]", _SECRET.sub(r"\1[redacted]", text)))
+
+
 def _build_bundle() -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("notifications.json", json.dumps(db.get_notifications(limit=1000), indent=2))
+        zf.writestr("notifications.json", _redact(json.dumps(db.get_notifications(limit=1000), indent=2)))
         for name in DEFAULT_BUNDLE_FILES:
             file_path = LOGS_DIR / name
             if file_path.is_file():
-                zf.writestr(name, _tail_bytes(file_path, max_bytes=2_000_000))
+                zf.writestr(name, _redact(_tail_bytes(file_path, max_bytes=2_000_000)))
     return buf.getvalue()
 
 
@@ -135,6 +145,10 @@ def post_api_logs_bundle(req, path: str, body: dict) -> None:
         result["ok"] = False
         result["error"] = "No log upload server configured — set one in Settings first."
         return req.send_json(result, 400)
+    if not str(upload_url).lower().startswith("https://"):   # saved before the check existed
+        result["ok"] = False
+        result["error"] = "The log upload address must start with https://"
+        return req.send_json(result, 400)
     try:
         policy.require_outbound_allowed("Log upload")
     except policy.LockdownError as exc:
@@ -147,8 +161,11 @@ def post_api_logs_bundle(req, path: str, body: dict) -> None:
             upload_url,
             files={"bundle": (out_path.name, bundle, "application/zip")},
             timeout=30,
+            allow_redirects=False,
         )
         resp.raise_for_status()
+        if resp.is_redirect:
+            raise requests.RequestException("the server sent it on to another address")
         result["sent"] = True
     except requests.RequestException as exc:
         result["ok"] = False

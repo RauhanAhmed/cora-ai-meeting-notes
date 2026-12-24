@@ -241,17 +241,19 @@ def track_levels(audio_path: Path, track_index: int, step: float = 0.1) -> list[
 
     ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
     rate = 8000
+    size = int(rate * step)
+    block = 2 * size * 600   # a minute at a time: a whole call of 5 hours would be 290 MB, several times over
+    levels: list[float] = []
     try:
-        raw = subprocess.run([ffmpeg, "-v", "error", "-i", str(audio_path), "-map", f"0:a:{track_index}", "-af", ALIGN_TRACK, "-ac", "1",
-                              "-ar", str(rate), "-f", "s16le", "-"], capture_output=True, check=True).stdout
+        with subprocess.Popen([ffmpeg, "-v", "error", "-i", str(audio_path), "-map", f"0:a:{track_index}", "-af", ALIGN_TRACK, "-ac", "1",
+                               "-ar", str(rate), "-f", "s16le", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
+            while raw := proc.stdout.read(block):
+                samples = np.frombuffer(raw[:len(raw) // (2 * size) * 2 * size], dtype="<i2").reshape(-1, size)
+                rms = np.sqrt(np.mean((samples.astype(np.float32) / 32768) ** 2, axis=1))
+                levels.extend((20 * np.log10(np.maximum(rms, 1e-5))).tolist())
     except (OSError, subprocess.SubprocessError):
         return []
-    size = int(rate * step)
-    samples = np.frombuffer(raw[:len(raw) // (2 * size) * 2 * size], dtype="<i2").reshape(-1, size)
-    if not len(samples):
-        return []
-    rms = np.sqrt(np.mean((samples.astype(np.float32) / 32768) ** 2, axis=1))
-    return [float(x) for x in 20 * np.log10(np.maximum(rms, 1e-5))]
+    return levels if proc.returncode == 0 else []
 
 
 def build_trimmed_audio(audio_path: Path, speech_segments: list[tuple[float, float]]) -> tuple[Path, list[tuple[float, float, float]]]:

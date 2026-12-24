@@ -111,7 +111,7 @@ defineShortcut('mod+n', 'New note', () => startRecording());
 
 addEventListener('input', event => { if(event.target.id === 'paletteInput') filterPalette(event.target.value); });
 addEventListener('keydown', event => {
-  if(!palette.open || event.target.id !== 'paletteInput') return;
+  if(!palette.open || event.target.id !== 'paletteInput' || composing(event)) return;
   if(event.key === 'ArrowDown' || event.key === 'ArrowUp'){
     event.preventDefault();
     const n = palette.items.length; if(!n) return;
