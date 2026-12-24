@@ -216,6 +216,10 @@ def refresh(*, force: bool = False) -> bool:
                       [(r["id"], r["title"], r["status"], int(r["done"]), json.dumps(r["assignee_ids"]), r["area"],
                         r["url"], r["created_time"], r["last_edited"], now) for r in rows if r["title"]])
         c.commit()
+    # Here, where Notion is asked anyway, and never while proposing: that runs after
+    # every local processing, which sends nothing (tests/test_egress.py).
+    import accounts
+    accounts.refresh_users("notion")   # names only, at most daily: the Assignee choices
     return True
 
 

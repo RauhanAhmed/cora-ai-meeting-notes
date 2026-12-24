@@ -81,7 +81,6 @@ class NotionProposer:
         if not items:
             return []
         s = tasks.settings()
-        accounts.refresh_users("notion")   # names only, at most daily: the Assignee choices
         owner_ids = {i["id"]: (accounts.for_owner(i.get("owner"), "notion") or {}).get("id") for i in items}
         assignees = {i["id"]: accounts.assignee_for_owner(i.get("owner"), "notion")[0] for i in items}
         try:

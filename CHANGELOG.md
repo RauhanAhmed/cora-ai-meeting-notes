@@ -6,6 +6,7 @@
 - Slack and other Electron or Chromium apps now expose their tiles from the first call: Cora asked for them so often that they never switched on.
 - If Cora ever crashes, recording stops and its background service ends with it. Before, the recorder could go on with no app on screen, and the leftover service kept Cora from starting again.
 - **Names keep up on a busy Mac.** During a call Cora reads only the app the call is in, reads just the part of the window that shows the people when reading all of it is slow, and gives the call app time in between.
+- **Local processing contacts no one.** The list of people in Notion now refreshes with your Tasks, not after each meeting.
 - The Slack huddle check asks a quarter of the questions it did, and runs less often while recording.
 - A recording whose audio cannot be read now says so. Before, it stayed on "Processing…" for good and kept Cora reloading the meeting list every 3 seconds.
 - English spoken with an Indian accent is no longer sometimes written in Hindi letters.
