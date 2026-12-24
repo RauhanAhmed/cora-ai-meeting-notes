@@ -63,6 +63,7 @@ pub fn run() {
                 if std::env::var_os("VOICECOACH_PORT").is_none() { std::env::set_var("VOICECOACH_PORT", "8775"); }
                 if std::env::var_os("VOICECOACH_DATA_DIR").is_none() { std::env::set_var("VOICECOACH_DATA_DIR", home.join("Library/Application Support/Cora Lite")); }
             }
+            std::env::set_var("CORA_APP_PID", std::process::id().to_string()); // the helpers end when this process does
             let port: u16 = std::env::var("VOICECOACH_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(8765);
             let dashboard = format!("http://127.0.0.1:{port}/");
             app.add_capability(CapabilityBuilder::new("cora-pages").windows(["main-*", "panel-*"])
