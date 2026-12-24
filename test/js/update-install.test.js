@@ -44,7 +44,7 @@ async function stubAssets({ sha = crypto.createHash('sha256').update(DMG_BYTES).
 // An installed bundle with a marker file, a temp root, and a stub runner:
 // `hdiutil attach` lays out a new bundle at the mountpoint (unless
 // `dmgHasApp` is false), `ditto` copies with fs (or fails on demand).
-function setup(t, { dmgHasApp = true, dittoFails = false, attachFails = false } = {}) {
+function setup(t, { dmgHasApp = true, dittoFails = false, attachFails = false, rule = null, signedBySame = true } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cora-update-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const apps = path.join(root, 'Applications');
@@ -67,6 +67,9 @@ function setup(t, { dmgHasApp = true, dittoFails = false, attachFails = false } 
         fs.mkdirSync(path.join(mnt, APP, 'Contents', 'MacOS'), { recursive: true });
         fs.writeFileSync(path.join(mnt, APP, 'Contents', 'version.txt'), 'new');
       }
+    } else if (name === 'codesign') {
+      if (args[0] === '-d') return rule ? `designated => ${rule}\n` : '';
+      if (!signedBySame) throw new Error('test-requirement: code failed to satisfy specified code requirement(s)');
     } else if (name === 'ditto') {
       if (dittoFails) throw new Error('ditto: No space left on device');
       fs.cpSync(args[0], args[1], { recursive: true });
@@ -102,6 +105,21 @@ test('a verified download is staged beside the app; swapIn replaces the installe
   const attach = s.commands.find((c) => c[0] === 'hdiutil' && c[1] === 'attach');
   for (const flag of ['-nobrowse', '-readonly', '-noautoopen']) assert.ok(attach.includes(flag), flag);
   assert.deepEqual(fs.readdirSync(s.tmpRoot), [], 'temp download removed');
+});
+
+test('an update signed by someone else is refused; one by the same signer goes in', async (t) => {
+  const assets = await stubAssets();
+  t.after(() => assets.close());
+  const rule = 'identifier "ai.cora.desktop" and certificate root = H"abc"';
+  const bad = setup(t, { rule, signedBySame: false });
+  const make = (s) => createInstaller({ bundlePath: s.target, tmpRoot: s.tmpRoot, fetch: globalThis.fetch, run: s.run });
+  await assert.rejects(make(bad)(assets.release), (err) => err.code === 'signature_mismatch');
+  assert.equal(bad.installed(), 'old');
+  assert.deepEqual(bad.leftovers(), []);
+  const good = setup(t, { rule });
+  (await make(good)(assets.release)).swapIn();
+  assert.equal(good.installed(), 'new');
+  assert.deepEqual(good.commands.filter((c) => c[0] === 'codesign' && c[1] === '--verify').map((c) => c[4]), [`-R=${rule}`]);
 });
 
 test('a checksum mismatch leaves the installed app untouched and never mounts', async (t) => {
