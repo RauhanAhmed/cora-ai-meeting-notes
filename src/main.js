@@ -2,6 +2,8 @@ const { app, BrowserWindow, Tray, Menu, Notification, session, systemPreferences
 const path = require('path');
 const { spawn, execFile } = require('child_process');
 const fs = require('fs');
+// The service and the helpers end when this process does, even if it crashes. Before ./main/*, which copy the environment.
+process.env.CORA_APP_PID = String(process.pid);
 const {
   APP_NAME, ROOT_DIR, DATA_DIR, INBOX_DIR, LOGS_DIR, CAPTURE_BIN, MIC_WATCH_BIN, SPEAKER_WATCH_BIN,
   MAC_OCR_BIN, PYTHON_SCRIPT, PIPELINE_SCRIPT, ICON_PATH, PYTHON_BIN,

@@ -14,7 +14,7 @@ def test_a_killed_app_does_not_leave_its_server_on_the_port(tmp_path):
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    start = f"import subprocess, sys, time; print(subprocess.Popen([sys.executable, {str(SERVER)!r}, '--port', '{port}'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid, flush=True); time.sleep(60)"
+    start = f"import os, subprocess, sys, time; os.environ['CORA_APP_PID'] = str(os.getpid()); print(subprocess.Popen([sys.executable, {str(SERVER)!r}, '--port', '{port}'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid, flush=True); time.sleep(60)"
     env = {**os.environ, "VOICECOACH_API_TOKEN": "t" * 64, "VOICECOACH_DATA_DIR": str(tmp_path)}
     app = subprocess.Popen([sys.executable, "-c", start], env=env, stdout=subprocess.PIPE, text=True)
     server = int(app.stdout.readline())
