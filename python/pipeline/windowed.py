@@ -22,7 +22,7 @@ import db
 import ai_trace
 from .asr_validate import WindowInvalid, validate_turns
 from .audio import STRICT_MARGIN_DB, extract_clip_flac, find_speech_segments
-from .errors import WindowedTranscriptionError
+from .errors import WindowedTranscriptionError, is_unavailable
 from .gemini_asr import AsrCallError, AsrRefusedError, context_block, transcribe_window
 from .windows import Window, plan_windows, split_window
 
@@ -37,6 +37,7 @@ _sleep: Callable[[float], None] = time.sleep
 WindowedASRError = WindowedTranscriptionError  # the old name
 
 REJECTED = "the cloud engine kept rejecting this stretch"
+UNREACHABLE = "the cloud engine could not be reached"
 REFUSED = "the cloud engine refused this stretch"
 NO_LOCAL_MODEL = "no local model is installed"
 LOW_MEMORY = "not transcribed on this Mac, to spare its memory (under 16 GB)"
@@ -80,6 +81,9 @@ def transcribe_windows(audio_path: Path, speech: list[tuple[float, float]], cont
             with stats_lock:
                 stats[rule] += 1
     call = caller or transcribe_window
+    # Once one window failed at every attempt without an answer and none got through, this Mac does
+    # the rest at once instead of asking for each.
+    answered, unreachable = threading.Event(), threading.Event()
     fallback_lock = threading.Lock()  # one local model run at a time, whatever the worker count
 
     def replace(window: Window, reason: str) -> list[Segment]:
@@ -116,6 +120,8 @@ def transcribe_windows(audio_path: Path, speech: list[tuple[float, float]], cont
     def run(window: Window, depth: int = 0) -> list[dict[str, Any]]:
         last: Optional[Exception] = None
         for attempt in range(ATTEMPTS):
+            if fallback is not None and unreachable.is_set() and not answered.is_set():
+                return replace(window, UNREACHABLE)
             clip = None
             try:
                 with ai_trace.span('asr_attempt',
@@ -128,6 +134,7 @@ def transcribe_windows(audio_path: Path, speech: list[tuple[float, float]], cont
                     block = context_block(context.title, context.attendees, self_name, glossary, window.duration)
                     context.record(window.start + offset, window.end + offset, "[cloud window] " + ", ".join(glossary))
                     raw = call(clip, window.duration, block)
+                    answered.set()
                     clamped: dict[str, int] = {}
                     turns = validate_turns(raw, window.duration,
                                            _relative(strict, window.start, window.end),
@@ -150,6 +157,10 @@ def transcribe_windows(audio_path: Path, speech: list[tuple[float, float]], cont
             finally:
                 if clip is not None:
                     clip.unlink(missing_ok=True)
+        if isinstance(last, AsrCallError) and is_unavailable(last.__cause__ or last) and not answered.is_set():
+            unreachable.set()   # shorter windows do not help a service that is down
+            if fallback is not None:
+                return replace(window, UNREACHABLE)
         halves = split_window(window) if depth < MAX_SPLIT_DEPTH else None
         if halves:
             print(f"[Cloud ASR] splitting window {window.start:.0f}-{window.end:.0f}s (level {depth + 1}/{MAX_SPLIT_DEPTH}) and retrying each half", flush=True)

@@ -161,3 +161,72 @@ def test_cloud_mode_with_nothing_connected_keeps_speech_on_this_mac(monkeypatch)
     import processing
     monkeypatch.setattr(credentials, "get_public_status", lambda: {"presets": {}})
     assert processing.cloud_defaults()["transcription"] == "local"
+
+
+def test_a_recording_nobody_transcribed_says_so_and_no_model_is_asked(fake_text):
+    gaps = [{"start": "00:00", "end": "00:48", "speaker_name": "", "text": "", "engine": "gap", "reason": "r"}]
+    notes = processing_notes.generate_notes("[00:00 - 00:48] : \n[00:48 - 01:10] : ", [], gaps, options=CLOUD)
+    assert notes["overview"] == processing_notes.NOT_TRANSCRIBED and fake_text.calls == []
+
+
+def test_a_speech_service_that_is_down_is_not_asked_for_every_window(monkeypatch, tmp_path):
+    import requests
+
+    from pipeline import windowed
+    from pipeline.gemini_asr import AsrCallError
+    asked = []
+
+    def down(*a):
+        asked.append(1)
+        raise AsrCallError("x") from requests.ConnectionError()
+
+    def clip(path, start, end):
+        out = tmp_path / f"{start}.flac"
+        out.write_bytes(b"x")
+        return out
+    monkeypatch.setattr(windowed, "extract_clip_flac", clip)
+    monkeypatch.setattr(windowed, "_sleep", lambda s: None)
+    context = SimpleNamespace(title="", attendees=[], glossary=lambda a, b: [], record=lambda *a: None)
+    speech = [(n * 400.0, n * 400.0 + 200) for n in range(6)]
+    lines = windowed.transcribe_windows(tmp_path / "a.wav", speech, context, workers=1, caller=down, strict=speech,
+                                        fallback=lambda p, a, b: [{"start": a, "end": b, "text": "said"}])
+    assert len(asked) == windowed.ATTEMPTS
+    assert {s["engine"] for s in lines} == {"local"} and {s["reason"] for s in lines} == {windowed.UNREACHABLE}
+    assert sum(s["end"] - s["start"] for s in lines) == pytest.approx(1200)
+
+
+def test_a_full_disk_is_named():
+    import errno
+
+    from api.processing_errors import classify
+    assert "disk is full" in classify(OSError(errno.ENOSPC, "secret/path"))[1]["error"]
+
+
+def test_a_damaged_database_is_set_aside_and_yesterdays_copy_put_back(tmp_path):
+    import sqlite3
+
+    import db_safety
+    path = tmp_path / "voicecoach.db"
+    assert db_safety.repair_at_start(path) is None
+
+    def write(value):
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE IF NOT EXISTS t (v)")
+        conn.execute("INSERT INTO t VALUES (?)", (value,))
+        conn.commit()
+        conn.close()
+    write("kept")
+    now = path.stat().st_mtime
+    assert db_safety.copy_if_due(path, now) and not db_safety.copy_if_due(path, now + 60)
+    assert db_safety.copies(path)[0].stat().st_mode & 0o077 == 0
+    assert db_safety.repair_at_start(path) is None
+    path.write_bytes(b"not a database at all" * 300)
+    assert db_safety.repair_at_start(path) == "restored"
+    assert sqlite3.connect(path).execute("SELECT v FROM t").fetchall() == [("kept",)]
+    assert len(list(tmp_path.glob("*.damaged-*"))) == 1
+    db_safety.forget_copies(path)
+    assert len(db_safety.copies(path)) == 1, "a fresh copy, without what was deleted"
+    for copy in db_safety.copies(path):
+        copy.unlink()
+    path.write_bytes(b"broken again" * 500)
+    assert db_safety.repair_at_start(path) == "new" and not path.exists()
