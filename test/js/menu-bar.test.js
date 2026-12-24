@@ -153,3 +153,31 @@ test('launched at login: Cora starts in the menu bar with no window', () => {
   assert.equal(harness({ login: { openAtLogin: true, wasOpenedAtLogin: true } }).menuBar.startsHidden(), true);
   assert.equal(harness().menuBar.startsHidden(), false);
 });
+
+test('a window hidden for a while may be let go; reopening in time, or a new window, cancels that', async () => {
+  const { fakeClock } = require('./fakes');
+  const clock = fakeClock();
+  const rested = [];
+  const make = () => createMenuBar({ settings: { get: async () => true, set: async () => {} }, notify() {}, clock, restAfterMs: 1000,
+    rest: (w) => { rested.push(w); w.destroyed = true; w.emit('closed'); } });
+  const bar = make();
+  const win = fakeWindow();
+  bar.attachWindow(win);
+  win.hide();
+  await clock.advance(900);
+  win.show();
+  await clock.advance(5000);
+  assert.equal(rested.length, 0, 'opened again in time');
+  win.hide();
+  await clock.advance(1100);
+  assert.deepEqual(rested, [win]);
+  assert.equal(await bar.showWindow(), false, 'main makes a new one');
+  const next = fakeWindow();
+  bar.attachWindow(next);
+  await clock.advance(5000);
+  assert.equal(rested.length, 1);
+  bar.requestQuit();
+  next.hide();
+  await clock.advance(5000);
+  assert.equal(rested.length, 1, 'not while quitting');
+});

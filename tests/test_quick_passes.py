@@ -30,16 +30,6 @@ def test_a_model_that_refuses_the_thinking_setting_is_asked_again_without_it():
     assert len(seen) == 2 and "thinking_config" not in seen[1]
 
 
-def test_the_speech_model_is_given_back_but_never_during_a_run(monkeypatch):
-    from pipeline import local_engine
-    closed = []
-    monkeypatch.setattr(local_engine, "_speech", ("m", SimpleNamespace(close=lambda: closed.append(local_engine._speech_lock.locked())), None))
-    local_engine.release_speech()
-    assert closed == [True] and local_engine._speech is None
-    local_engine.release_speech()   # nothing loaded: nothing to do
-    assert closed == [True]
-
-
 def test_whispers_memory_is_given_back_too(monkeypatch):
     from pipeline import config, local_engine
     holder = SimpleNamespace(model="weights", model_path="m")

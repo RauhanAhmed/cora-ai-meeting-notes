@@ -109,8 +109,101 @@ func liveStatus(_ payload: [String: Any]) {
     printLine("LIVE_STATUS \(json)")
 }
 
+/// One engine process for both tracks (engine argument --both-tracks): the speech
+/// model is in memory once. Its stdin carries frames: "M" or "S", three zero
+/// bytes, the payload's byte count (UInt32, little endian), then the samples.
+final class SharedEngine {
+    static let flag = "--both-tracks"
+    private let process = Process()
+    private let lock = NSLock()
+    private var stdinFD: Int32 = -1              // (lock)
+    private var users = 0                        // (lock) feeds still open
+    private var closing = false                  // (lock)
+    private var pendingLine = Data()
+
+    func start(enginePath: String, args: [String], env: [String: String]?, feeds: [LiveFeed]) -> Bool {
+        let fail = { (code: String) in feeds.forEach { $0.markDead(code: code) } }
+        guard FileManager.default.isExecutableFile(atPath: enginePath) else { fail("engine_missing"); return false }
+        process.executableURL = URL(fileURLWithPath: enginePath)
+        process.arguments = args
+        process.qualityOfService = .utility
+        if let env = env { process.environment = ProcessInfo.processInfo.environment.merging(env) { $1 } }
+        let input = Pipe(), output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = FileHandle.standardError
+        output.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            guard let self = self, !data.isEmpty else { handle.readabilityHandler = nil; return }
+            relayLiveLines(data, pending: &self.pendingLine)
+        }
+        process.terminationHandler = { [weak self] proc in
+            let expected = self?.lock.withLock { self?.closing ?? true } ?? true
+            if !expected || proc.terminationStatus != 0 {
+                fail(proc.terminationReason == .uncaughtSignal ? "engine_killed" : "engine_exit_\(proc.terminationStatus)")
+            }
+        }
+        do { try process.run() } catch { fail("engine_spawn_failed"); return false }
+        let fd = input.fileHandleForWriting.fileDescriptor
+        lock.withLock { stdinFD = fd; users = feeds.count }
+        return true
+    }
+
+    /// Feed queues. A whole frame at a time, so the two tracks never mix.
+    func write(track: String, samples: [Float]) -> Bool {
+        var frame = Data([track == "mic" ? 0x4D : 0x53, 0, 0, 0])
+        withUnsafeBytes(of: UInt32(samples.count * 4).littleEndian) { frame.append(contentsOf: $0) }
+        samples.withUnsafeBytes { frame.append(contentsOf: $0) }
+        return lock.withLock { stdinFD < 0 ? true : writeAll(stdinFD, frame) }
+    }
+
+    /// A feed is done. The last one ends the engine's input and waits for it.
+    func release(timeout: TimeInterval) {
+        let last: Bool = lock.withLock {
+            users -= 1
+            guard users == 0 else { return false }
+            closing = true
+            if stdinFD >= 0 { Darwin.close(stdinFD); stdinFD = -1 }
+            return true
+        }
+        guard last, process.isRunning else { return }
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning && Date() < deadline { usleep(20_000) }
+        if process.isRunning {
+            process.terminate()
+            liveStatus(["state": "paused", "code": "engine_stop_timeout"])
+        }
+    }
+}
+
+/// write(2) until done. EPIPE from a dead engine is an error code, not SIGPIPE.
+func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+    data.withUnsafeBytes { raw in
+        var offset = 0
+        while offset < raw.count {
+            let n = Darwin.write(fd, raw.baseAddress! + offset, raw.count - offset)
+            if n < 0 {
+                if errno == EINTR { continue }
+                return false
+            }
+            offset += n
+        }
+        return true
+    }
+}
+
+func relayLiveLines(_ data: Data, pending: inout Data) {
+    pending.append(data)
+    while let nl = pending.firstIndex(of: 0x0A) {
+        let lineData = pending[pending.startIndex..<nl]
+        pending.removeSubrange(pending.startIndex...nl)
+        if let line = String(data: lineData, encoding: .utf8), line.hasPrefix("LIVE_") { printLine(line) }
+    }
+}
+
 final class LiveFeed {
     let track: String
+    private var shared: SharedEngine?            // set before any audio, then only read
     static let maxBacklog = 3.0                  // seconds of audio waiting before new audio is dropped
     private let queue: DispatchQueue
     private let process = Process()
@@ -167,16 +260,11 @@ final class LiveFeed {
         return true
     }
 
-    private func relay(_ data: Data) {
-        pendingLine.append(data)
-        while let nl = pendingLine.firstIndex(of: 0x0A) {
-            let lineData = pendingLine[pendingLine.startIndex..<nl]
-            pendingLine.removeSubrange(pendingLine.startIndex...nl)
-            if let line = String(data: lineData, encoding: .utf8), line.hasPrefix("LIVE_") { printLine(line) }
-        }
-    }
+    func attach(to engine: SharedEngine) { shared = engine }
 
-    private func markDead(code: String) {
+    private func relay(_ data: Data) { relayLiveLines(data, pending: &pendingLine) }
+
+    fileprivate func markDead(code: String) {
         let first: Bool = lock.withLock { let was = dead; dead = true; return !was }
         if first { liveStatus(["track": track, "state": "paused", "code": code]) }
     }
@@ -284,18 +372,11 @@ final class LiveFeed {
 
     /// Feed queue only. write(2): EPIPE from a dead engine is an error code, not SIGPIPE.
     private func write(_ samples: [Float]) {
-        guard !samples.isEmpty, stdinFD >= 0, !lock.withLock({ dead }) else { return }
-        samples.withUnsafeBytes { raw in
-            var offset = 0
-            while offset < raw.count {
-                let n = Darwin.write(stdinFD, raw.baseAddress! + offset, raw.count - offset)
-                if n < 0 {
-                    if errno == EINTR { continue }
-                    markDead(code: "engine_pipe_closed")
-                    return
-                }
-                offset += n
-            }
+        guard !samples.isEmpty, !lock.withLock({ dead }) else { return }
+        if let shared = shared {
+            if !shared.write(track: track, samples: samples) { markDead(code: "engine_pipe_closed") }
+        } else if stdinFD >= 0, !writeAll(stdinFD, samples.withUnsafeBytes { Data($0) }) {
+            markDead(code: "engine_pipe_closed")
         }
     }
 
@@ -306,6 +387,7 @@ final class LiveFeed {
             if track == "mic", let canceller = canceller { write(canceller.flush()) }
             if stdinFD >= 0 { Darwin.close(stdinFD); stdinFD = -1 }
         }
+        if let shared = shared { return shared.release(timeout: timeout) }
         guard process.isRunning else { return }
         let deadline = Date().addingTimeInterval(timeout)
         while process.isRunning && Date() < deadline { usleep(20_000) }
@@ -661,7 +743,13 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
         let canceller = live.echoCancel ? EchoCanceller() : nil
         let mic = LiveFeed(track: "mic", canceller: canceller)
         let sys = LiveFeed(track: "sys", canceller: canceller)
-        for feed in [mic, sys] { _ = feed.start(enginePath: live.enginePath, extraArgs: live.engineArgs, env: live.env) }
+        if live.engineArgs.contains(SharedEngine.flag) {
+            let engine = SharedEngine()
+            [mic, sys].forEach { $0.attach(to: engine) }
+            _ = engine.start(enginePath: live.enginePath, args: live.engineArgs, env: live.env, feeds: [mic, sys])
+        } else {
+            for feed in [mic, sys] { _ = feed.start(enginePath: live.enginePath, extraArgs: live.engineArgs, env: live.env) }
+        }
         let late: Bool = liveLock.withLock {
             guard !liveClosed else { return true }
             (liveMic, liveSys, echoCanceller) = (mic, sys, canceller)

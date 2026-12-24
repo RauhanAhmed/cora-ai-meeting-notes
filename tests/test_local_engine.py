@@ -1,4 +1,5 @@
 """The on-device engines per chip (pipeline/local_engine.py), without loading a model."""
+import os
 import sys
 import types
 
@@ -86,24 +87,73 @@ def test_intel_notes_model(intel, monkeypatch, tmp_path):
     adapter.close()
 
 
-def test_a_clip_the_model_loops_on_keeps_its_text(monkeypatch, tmp_path):
-    """One bad clip must not cost the whole Recording its transcript."""
-    import sys
-    import types
+FAKE_ENGINE = """
+import os
+class OutputTruncated(Exception):
+    partial_result = None
+class OutputRepetition(OutputTruncated): pass
+def set_log_callback(cb): pass
+class Word:
+    def __init__(self, a, b, t): self.t0_ms, self.t1_ms, self.text = a, b, t
+class Result:
+    language, text, words = "hi", "namaste ji", [Word(100, 500, "namaste"), Word(500, 900, " ji ")]
+class Session:
+    def __init__(self, n): self.n = n
+    def run(self, pcm, **kw):
+        print("a library prints to stdout")
+        if len(pcm) == 16000 * 2:
+            exc = OutputRepetition(); exc.partial_result = Result(); exc.partial_result.words = []; exc.partial_result.text = "hello there"; raise exc
+        if len(pcm) == 16000 * 3: raise MemoryError("private path")
+        if len(pcm) == 16000 * 4: os._exit(9)
+        r = Result(); r.text = f"{r.text} {self.n} {os.nice(0)}"; return r
+class Model:
+    def __init__(self, path): pass
+    def session(self, n_threads): return Session(n_threads)
+    def supports(self, what): return True
+    def close(self): pass
+"""
+
+
+@pytest.fixture
+def worker(tmp_path, monkeypatch):
     import wave
+    (tmp_path / "transcribe_cpp.py").write_text(FAKE_ENGINE)
+    monkeypatch.setenv("PYTHONPATH", f"{tmp_path}{os.pathsep}{os.environ.get('PYTHONPATH', '')}")
+    monkeypatch.setattr(local_engine, "_gguf", lambda model_id: tmp_path / "m.gguf")
 
-    class Looped(Exception):
-        partial_result = types.SimpleNamespace(words=[], text="hello there", language="en")
-    monkeypatch.setitem(sys.modules, "transcribe_cpp", types.SimpleNamespace(OutputRepetition=Looped, OutputTruncated=Looped))
+    def clip(seconds):
+        path = tmp_path / f"{seconds}.wav"
+        with wave.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(b"\0\0" * int(16000 * seconds))
+        return path
+    yield clip
+    local_engine.release_speech()
 
-    def run(pcm):
-        raise Looped
-    model = types.SimpleNamespace(supports=lambda feature: False)
-    monkeypatch.setattr(local_engine, "_load_speech", lambda model_id: (model, types.SimpleNamespace(run=run)))
-    clip = tmp_path / "clip.wav"
-    with wave.open(str(clip), "wb") as out:
-        out.setnchannels(1)
-        out.setsampwidth(2)
-        out.setframerate(16000)
-        out.writeframes(bytes(32000))
-    assert local_engine.transcribe_compact(clip, [], "m")["segments"] == [{"start": 0.0, "end": 1.0, "text": "hello there"}]
+
+def test_speech_runs_in_a_low_priority_process_that_is_kept_then_ended(worker, monkeypatch):
+    first = local_engine.transcribe_compact(worker(1), ["Asha"], "m")
+    assert first["segments"] == [{"start": 0.0, "end": 0.9, "text": "namaste ji"}] and first["language"] == "hi"
+    threads, nice = first["text"].split()[-2:]
+    assert int(threads) == local_engine.speech_threads() and int(nice) >= 10
+    pid = local_engine._worker.pid
+    monkeypatch.setattr("run_meter._call_live", True)
+    assert local_engine.transcribe_compact(worker(1), [], "m")["text"].split()[-2] == "2"   # on a call: gentler
+    assert local_engine._worker.pid == pid
+    proc = local_engine._worker
+    local_engine.release_speech()
+    assert proc.poll() == 0 and local_engine._worker is None
+
+
+def test_a_bad_clip_or_a_crash_does_not_end_transcription(worker, capsys):
+    assert local_engine.transcribe_compact(worker(0.05), [], "m")["segments"] == []
+    looped = local_engine.transcribe_compact(worker(2), [], "m")["segments"]
+    assert looped == [{"start": 0.0, "end": 2.0, "text": "hello there"}], "what it had before looping is kept"
+    assert "OutputRepetition" in capsys.readouterr().out
+    with pytest.raises(RuntimeError, match="failed: MemoryError$"):
+        local_engine.transcribe_compact(worker(3), [], "m")
+    with pytest.raises(RuntimeError, match="stopped unexpectedly"):
+        local_engine.transcribe_compact(worker(4), [], "m")
+    assert local_engine.transcribe_compact(worker(1), [], "m")["segments"], "a new process takes over"

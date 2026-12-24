@@ -18,6 +18,7 @@
 - **Notes with the AI provider you connect**: Gemini, Groq, OpenAI, Anthropic, OpenRouter or your own endpoint. Cloud used to assume Gemini. Cora asks once when you connect one, and says what will be sent; setup offers them all.
 - **Echo fixed at its source**: the call's track starts up to a second after the mic's, and Cora ignored that when comparing and mixing them, so the end of what others said could count as you. Both tracks now share one clock, for old recordings too.
 - **Pick the speech engine** in setup, Settings or the recording bar's ⋯ menu: a model on this Mac, Gemini, Groq or OpenAI. Speech and notes can use different providers.
+- **Much lighter on your Mac.** Live captions use half the memory and skip the loudspeakers' echo; transcription runs at low priority with fewer threads and gives all its memory back; Cora's window and recording bar take no memory while they are not in use; nothing animates out of sight.
 - **Fixed: a recording processed while another call was live always failed** and stayed on "Needs diarization". It now processes, a failure of any kind shows with Retry, a meeting that was never processed has a Process button, and the reason is in Cora's log.
 - The classic look is restyled: clearer type, spacing, cards and controls, labelled filters and a proper heading order.
 - **A new look**: ink on white (and a true dark), one icon set, meetings grouped by day, grouped Settings and plainer words. Red now only means recording. Setup, the recording bar and the call prompt match.

@@ -2,8 +2,9 @@
 """On-device multilingual live captions: a streaming compact speech model
 (pipeline/local_engine.py) on either chip, about 30 languages including Hindi.
 
-dual-capture runs one of these per track with the contract of
-capture/LiveEngine.swift: 16 kHz mono Float32 LE on stdin until EOF (or --wav),
+dual-capture runs one of these for both tracks (--both-tracks: framed audio on
+stdin, so the model is in memory once), or one per track with the contract of
+capture/LiveEngine.swift: 16 kHz mono Float32 LE on stdin until EOF (or --wav).
 LIVE_* lines on stdout.
 
     python live_compact.py --track mic|sys --model <id-or-path> [--wav FILE [--realtime]]
@@ -16,8 +17,13 @@ and nothing is downloaded: a missing model is LIVE_ERROR model_missing.
 from __future__ import annotations
 
 import argparse
+import math
 import os
+import queue
 import sys
+import threading
+import time
+from collections import deque
 from pathlib import Path
 from typing import Callable
 
@@ -28,6 +34,8 @@ import live_whisper  # noqa: E402
 ENGINE = "transcribe_cpp"
 THREADS = 2       # per track; a call must keep the other cores
 FEED_S = 0.5      # audio handed to the model at a time
+SKIP_AFTER_S = 15.0   # this far behind the call, captions jump ahead ...
+GIVE_UP_S = 2.0       # ... to about here; at the end, nothing older is still decoded
 
 
 class StreamLive(live_whisper.WhisperLive):
@@ -57,6 +65,13 @@ class StreamLive(live_whisper.WhisperLive):
                 self.emit("LIVE_PARTIAL", {"track": self.track, "seg": self.seg, "start": round(self.open_start, 3),
                                            "end": round(end, 3), "text": " ".join(words[:-1]), "lag_ms": self._lag_ms(end)})
 
+    def drop(self) -> None:
+        """Forget the open segment."""
+        if self.stream is not None:
+            self.stream.close()
+        self.stream, self.fed, self.open, self.pre = None, 0, None, []
+        self.stabilizer.reset()
+
     def _decode(self) -> str:
         self._push()
         return readable(self.stream.finish())
@@ -68,12 +83,152 @@ class StreamLive(live_whisper.WhisperLive):
         self.stream, self.fed = None, 0
 
 
+class Loudness:
+    """Is a stretch of the mic just the call coming out of the loudspeakers? Then
+    it is loud only while the call is, and never clearly louder than the echo
+    usually is. Asked before decoding, so echo costs nothing. (What slips
+    through is still dropped by comparing words: live-transcript.js.)"""
+    HOLD = 5         # 0.1 s steps: the room rings on, and the two tracks are not quite in step
+    CLEAR_DB = 6.0
+    LOUD_DB = -50.0
+
+    def __init__(self) -> None:
+        self.call: deque = deque(maxlen=self.HOLD)
+        self.gains: deque = deque(maxlen=600)   # mic minus call, dB, while the call plays
+
+    def call_chunk(self, chunk) -> None:
+        self.call.append(self._db(chunk))
+
+    def mic_chunk(self, chunk) -> bool:
+        """True when this 0.1 s of the mic could be the user."""
+        mic, call = self._db(chunk), max(self.call, default=-100.0)
+        if call <= self.LOUD_DB:
+            return True
+        usual = sorted(self.gains)[len(self.gains) // 2] if len(self.gains) >= 20 else None
+        self.gains.append(mic - call)
+        return usual is None or mic - call >= usual + self.CLEAR_DB
+
+    @staticmethod
+    def _db(chunk) -> float:
+        return 20 * math.log10(max(live_whisper._rms(chunk), 1e-5))
+
+
+class MicLive(live_whisper.WhisperLive):
+    """Your side: one decode when you finish a phrase, none while you speak (you
+    know what you are saying). close() queues the audio; the engine decodes it
+    when the other side's stream is not using the model."""
+
+    def __init__(self, *args, loudness: Loudness, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.loudness, self.mine, self.waiting = loudness, 0, deque()
+
+    def feed(self, chunk, arrived=None, decode=True) -> None:
+        was_open = self.open is not None
+        yours = self.loudness.mic_chunk(chunk)
+        super().feed(chunk, arrived, decode=False)
+        if self.open is not None:
+            self.mine = (self.mine if was_open else 0) + yours
+
+    def close(self) -> None:
+        if self.open is None:
+            return
+        speech_s = self.speech_chunks * live_whisper.CHUNK / live_whisper.SAMPLE_RATE
+        end = round(self._now_s() - self.silence_s, 3)
+        if speech_s >= live_whisper.MIN_SPEECH_S and self.mine >= 0.35 * len(self.open):
+            self.waiting.append((self._audio(), round(self.open_start, 3), end))
+        self.last_final_end = max(self.last_final_end, end)
+        self.open, self.pre = None, []
+
+    def drop(self) -> None:
+        self.open, self.pre = None, []
+        self.waiting.clear()
+
+    def decode_waiting(self) -> None:
+        audio, start, end = self.waiting.popleft()
+        text = readable(self.recognize(audio)).strip()
+        if text:
+            self.emit("LIVE_FINAL", {"track": self.track, "seg": self.seg, "start": start, "end": end, "text": text, "lag_ms": self._lag_ms(end)})
+            self.seg += 1
+
+
+def split_frames(stdin):
+    """dual-capture's frames for both tracks -> (track, 0.1 s chunk)."""
+    import numpy as np
+    rest = {"mic": b"", "sys": b""}
+    size = live_whisper.CHUNK * 4
+    while len(head := stdin.read(8)) == 8:
+        track, length = {b"M": "mic", b"S": "sys"}[head[:1]], int.from_bytes(head[4:8], "little")
+        rest[track] += stdin.read(length)
+        while len(rest[track]) >= size:
+            yield track, np.frombuffer(rest[track][:size], dtype=np.float32)
+            rest[track] = rest[track][size:]
+
+
+def run_both(frames, open_model: Callable, model: str, emit: Callable[[str, dict], None] = live_whisper.emit_line) -> int:
+    """Both sides of the call on one loaded model. The other side streams; your
+    phrases are decoded in between (the model does one thing at a time)."""
+    inbox: "queue.Queue" = queue.Queue()
+    ended = threading.Event()
+
+    def reader() -> None:   # starts before the model loads: early speech waits, it is not lost
+        for frame in frames:
+            inbox.put((*frame, time.monotonic()))
+        ended.set()
+        inbox.put(None)
+    threading.Thread(target=reader, daemon=True).start()
+    tracks = ("mic", "sys")
+    try:
+        open_stream, transcribe = open_model()
+    except FileNotFoundError:
+        return [emit("LIVE_ERROR", {"track": t, "code": "model_missing"}) for t in tracks] and 3
+    except Exception as exc:  # noqa: BLE001
+        return [emit("LIVE_ERROR", {"track": t, "code": "model_load_failed_" + type(exc).__name__.lower()[:40]}) for t in tracks] and 3
+    for t in tracks:
+        emit("LIVE_ENGINE", {"track": t, "engine": ENGINE, "model": model})
+    loudness = Loudness()
+    call, mic = StreamLive("sys", open_stream, emit), MicLive("mic", transcribe, emit, loudness=loudness)
+    skipping = False
+    try:
+        while (item := inbox.get()) is not None:
+            track, chunk, arrived = item
+            behind = time.monotonic() - arrived
+            if behind > (GIVE_UP_S if skipping else SKIP_AFTER_S) or (ended.is_set() and behind > GIVE_UP_S):
+                # A busy Mac: old captions help nobody, and grinding through them makes it
+                # busier. Jump to now; the full transcript is made from the recording.
+                if not skipping:
+                    call.drop()
+                    mic.drop()
+                skipping = True
+                (call if track == "sys" else mic).samples += len(chunk)
+                continue
+            skipping = False
+            if track == "sys":
+                loudness.call_chunk(chunk)
+                call.feed(chunk, arrived, decode=inbox.qsize() < 4)
+            else:
+                mic.feed(chunk, arrived)
+            if mic.waiting and call.stream is None and inbox.qsize() < 10:
+                mic.decode_waiting()
+        call.finish()
+        mic.finish()
+        while mic.waiting:
+            mic.decode_waiting()
+    except Exception as exc:  # noqa: BLE001
+        return [emit("LIVE_ERROR", {"track": t, "code": "decode_failed_" + type(exc).__name__.lower()[:40]}) for t in tracks] and 4
+    return 0
+
+
 def readable(text: str) -> str:
     from pipeline.romanize import target_script, transliterate
     return live_whisper.tidy(transliterate(text) if target_script() == "roman" else text)
 
 
 def stream_opener(model_id: str) -> Callable:
+    return model_calls(model_id)[0]
+
+
+def model_calls(model_id: str) -> tuple[Callable, Callable]:
+    """(open a stream, transcribe one clip), on one loaded model."""
     os.environ["HF_HUB_OFFLINE"] = "1"
     from pipeline import config, local_engine
     if not Path(model_id).is_file() and not config.model_ready(model_id):
@@ -99,16 +254,21 @@ def stream_opener(model_id: str) -> Callable:
 
         def close(self) -> None:
             self._context.__exit__(None, None, None)
-    return Stream
+    return Stream, lambda audio: session.run(audio).text
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--track", choices=("mic", "sys"), required=True)
+    parser.add_argument("--track", choices=("mic", "sys"))
+    parser.add_argument("--both-tracks", action="store_true", help="one process for both; stdin carries dual-capture's frames")
     parser.add_argument("--model", required=True)
     parser.add_argument("--wav", help="read this file instead of stdin (test seam)")
     parser.add_argument("--realtime", action="store_true", help="pace --wav at real time")
     args = parser.parse_args()
+    if args.both_tracks:
+        return run_both(split_frames(sys.stdin.buffer), lambda: model_calls(args.model), args.model)
+    if not args.track:
+        parser.error("--track or --both-tracks is required")
     chunks = live_whisper._wav_chunks(args.wav) if args.wav else live_whisper._stdin_chunks(sys.stdin.buffer)
     return live_whisper.run(args.track, chunks, lambda: stream_opener(args.model), args.model,
                             realtime=args.realtime, live=StreamLive, engine_name=ENGINE)
