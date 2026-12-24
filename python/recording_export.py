@@ -59,9 +59,9 @@ def _duration(seconds: Any) -> Optional[str]:
 
 
 def filename(title: str, recorded: Optional[dt.datetime]) -> str:
-    """`2026-11-12 Weekly sync.md`: safe on macOS, at most ~100 characters."""
+    """`2026-11-12 Weekly sync.md`: safe on macOS, at most 200 bytes (macOS allows 255; a Hindi letter takes three)."""
     name = _UNSAFE_FILENAME.sub(" ", title or "").strip(" .") or "Meeting"
-    name = re.sub(r"\s+", " ", name)[:90].rstrip(" .")
+    name = re.sub(r"\s+", " ", name)[:90].encode()[:185].decode(errors="ignore").rstrip(" .\u200d")
     return f"{recorded:%Y-%m-%d} {name}.md" if recorded else f"{name}.md"
 
 

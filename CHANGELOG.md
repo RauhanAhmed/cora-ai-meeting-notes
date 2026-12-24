@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **The call's sound comes back by itself.** When macOS ends it mid-call (sleep, a screen unplugged), Cora starts it again and says so; before, the rest of the call held only your side.
+- **No microphone, or no permission for one side, no longer means no recording.** Cora records the side it can hear, says what is missing and how to allow it, and lets a microphone plugged in later join.
+- Speaker names stay in step after the Mac slept during a call.
+- **From one call straight into another in a different app:** the first recording ends and the second call is offered, also when you dismissed the first.
+- A recording that cannot start says why, and never waits for a busy service.
+- **Speaker names:** a quiet you on loudspeakers is you, short replies get their own line, someone who shares your first name is not you, a first name on a tile becomes the full name from the roster, and names you hid or renamed stay so when a meeting is processed again. An imported file no longer says every line is you.
+- **Your transcript corrections are kept when a meeting is processed again,** and you are told about any that no longer fit.
+- **Meeting text, audio and keys never follow a redirect** from an AI provider's address to another one, so lockdown holds.
+- Notes the AI provider cut short are asked for again with more room, and say so if they are still short.
+- Setup opens System Settings when the microphone was denied, and says "Not granted yet" instead of a code word. Deleting an action item asks first. A long title is shortened, not replaced. Hindi titles no longer make an export name too long for macOS.
 - **Long calls are ready sooner.** Matching lines to people looked your name up again for every line and every speaker mark: over a minute of work for a 35-minute call, now under a second.
 - **Fewer lines with the wrong name.** A short word the speech model times late goes to whoever was just heard, never to a second copy of you under your full name. Your own voice coming back through someone's loudspeaker stays yours. A call's first line starts when it was said, not at 00:00.
 - **Better notes with no AI provider.** Quick notes now open with what was decided, what was turned down, who does what by when, and what is still open. They catch Hindi and Hindi-English promises ("likh dungi", "भेजूंगा"), days said in Hindi, and speech written down without full stops. Still picked from what was said, with no download and nothing leaving the Mac.

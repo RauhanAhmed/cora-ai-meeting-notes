@@ -107,7 +107,7 @@ def test_aligned_turns_move_onto_the_voice(monkeypatch, tmp_path):
     assert speakers.read_tiles(tmp_path, tmp_path, 2)[0][0]["start_sec"] == pytest.approx(1.0, abs=0.15)
     assert speakers.read_tiles(tmp_path, tmp_path) == ([], True)              # part 1 has no timeline here
     monkeypatch.setattr(speakers, "audio_stream_count", lambda p: 1)          # an import has no call track
-    assert speakers.read_tiles(tmp_path, tmp_path, 2)[0] == tiles
+    assert [{k: v for k, v in t.items() if k != "me"} for t in speakers.read_tiles(tmp_path, tmp_path, 2)[0]] == tiles
 
 
 QUIET, LOUD = -80.0, -20.0
@@ -201,3 +201,38 @@ def test_your_name_is_looked_up_once_per_tile_mark_not_for_every_line(monkeypatc
     for line in range(50):
         assert speakers.attribute_speaker(line, line + 1.0, tiles, "Participant") == ("Ravi Nair", "tiles")
     assert len(asked) <= 50
+
+
+def test_someone_who_shares_your_first_name_is_not_you(tmp_path, monkeypatch):
+    monkeypatch.setattr(speakers, "_self_name", lambda: "Alex Tester")
+    marks = [{"speaker_name": "Alex", "is_self": False, "start_sec": 0, "end_sec": 3},
+             {"speaker_name": "Alex Tester", "is_self": True, "start_sec": 3, "end_sec": 6}]
+    (tmp_path / "speakers_timeline.json").write_text(json.dumps(marks))
+    monkeypatch.setattr(speakers, "settle_timeline", lambda timeline, *levels: (timeline, True))
+    tiles, _ = speakers.read_tiles(tmp_path, tmp_path / "audio.mov", 1, [[-20.0], [-20.0]])
+    assert [speakers._is_me(t) for t in tiles] == [False, True]
+    (tmp_path / "speakers_timeline.json").write_text(json.dumps(marks[:1]))   # no tile marked as yours: the name decides
+    tiles, _ = speakers.read_tiles(tmp_path, tmp_path / "audio.mov", 1, [[-20.0], [-20.0]])
+    assert speakers._is_me(tiles[0])
+
+
+def test_a_first_name_on_a_tile_is_the_one_full_name_on_the_roster():
+    assert speakers.roster_name("Ravi", ["Ravi Kumar", "Meera Iyer"]) == "Ravi Kumar"
+    assert speakers.roster_name("Ravi", ["Ravi Kumar", "Ravi Nair"]) == "Ravi"
+    assert speakers.roster_name("Meera Iyer", ["Meera Iyer"]) == "Meera Iyer"
+
+
+def test_names_hidden_or_renamed_on_the_page_stay_so_when_processed_again(tmp_path, monkeypatch):
+    (tmp_path / "participants.json").write_text(json.dumps(["Ravi Kumar", "Meeting Room", "Meera Iyer"]))
+    fixed = {"participant_overrides": {"Meeting Room": {"hidden": True}, "Meera Iyer": {"display_name": "Meera Shah"}}}
+    monkeypatch.setattr(speakers.db, "get_recording_data", lambda *a: fixed)
+    assert speakers.load_ax_participants(tmp_path / "participants.json") == ["Ravi Kumar", "Meera Shah"]
+
+
+def test_a_quiet_you_on_loudspeakers_is_you_and_a_short_turn_with_a_pause_is_a_turn():
+    call = track((LOUD, 12), (-100.0, 6))
+    mic = track((-26.0, 12), (-100.0, 2), (-48.0, 4))
+    assert speakers.side_of(speakers.track_sides([mic, call]), 14, 18) == "You"
+    call = track((LOUD, 5), (-100.0, 1.2), (LOUD, 5))
+    mic = track((-100.0, 5), (LOUD, 0.5), (-100.0, 0.2), (LOUD, 0.5), (-100.0, 5))
+    assert len(speakers.voice_changes([], [mic, call])) == 2

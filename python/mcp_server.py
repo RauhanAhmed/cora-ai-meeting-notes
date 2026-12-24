@@ -526,6 +526,10 @@ def cora_search_meetings(query: str, search_in: str = "all", limit: int = 15) ->
         call_sum = r.get("call_summary") or diarization.get("call_summary") or {}
         coaching = r.get("coaching") or {}
 
+        title = (r.get("metadata") or {}).get("recording_name") or call_sum.get("title") or ""
+        if search_in in {"all", "summaries"} and query_lower in title.lower():
+            matches.append({"type": "title", "text": title})
+
         # Search transcripts
         if search_in in {"all", "transcripts"}:
             for seg in diarization.get("segments", []):

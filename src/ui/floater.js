@@ -53,7 +53,7 @@ function updateMuteUI(muted) {
   if (btnMute) {
     setIcon(btnMute, isMicMuted ? 'micOff' : 'mic', isMicMuted ? 'Unmute microphone' : 'Mute microphone');
     btnMute.classList.toggle('btn-muted', isMicMuted);
-    btnMute.title = isMicMuted ? 'Unmute microphone (speech will be recorded)' : 'Mute microphone (private moments won\'t be recorded)';
+    btnMute.title = isMicMuted ? 'Unmute microphone (speech will be recorded)' : 'Mute microphone (your side is not recorded; the others still are)';
   }
   const micFill = document.getElementById('meterMic');
   if (isMicMuted && micFill) {

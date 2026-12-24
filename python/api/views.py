@@ -214,8 +214,8 @@ def display_title(metadata: dict[str, Any], call_summary: dict[str, Any], speake
     if name and not RAW_ID_PATTERN.match(name) and not name.startswith("Recording ·") and not name.startswith("Call with "):
         return name
     summary_title = (call_summary or {}).get("title", "").strip()
-    if summary_title and len(summary_title) <= 70:
-        return summary_title
+    if summary_title:
+        return summary_title if len(summary_title) <= 70 else summary_title[:67].rsplit(" ", 1)[0].rstrip(" ,.") + "…"
     purpose = (call_summary or {}).get("purpose", "").strip()
     if purpose:
         return purpose if len(purpose) <= 70 else purpose[:67].rstrip() + "…"

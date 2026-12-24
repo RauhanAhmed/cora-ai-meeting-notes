@@ -216,7 +216,7 @@ def post_api_folders_delete(req, path: str, body: dict) -> None:
 @route("POST", '/api/recording/title')
 def post_api_recording_title(req, path: str, body: dict) -> None:
     rec_id = str(body.get("id", "")).strip()
-    new_title = str(body.get("title", "")).strip()
+    new_title = str(body.get("title", "")).strip()[:200]
     if not rec_id:
         raise ValueError("Recording ID is required")
     if not new_title:
@@ -402,7 +402,9 @@ def _run_processing(req, path: str, body: dict, folder: Path) -> None:
             "engine": "local_mlx_hinglish"
         })
     else:
-        result = gemini_diarize(folder)
+        import processing
+        with processing.scope(processing.resolve()):   # one at a time, like every other run
+            result = gemini_diarize(folder)
         return req.send_json({"ok": True, "recording_id": folder.name, "diarization": result,
                               "speaker_profiles": speaker_profiles(result)})
 

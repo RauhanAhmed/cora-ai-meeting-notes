@@ -243,6 +243,7 @@ class OpenAICompatibleAudio:
 
         from .errors import AUTH_STATUS, ProviderAuthError
         from .gemini_asr import AsrCallError
+        from .text_model import refuse_redirect
         headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
         mime = {".wav": "audio/wav", ".flac": "audio/flac"}.get(clip.suffix.lower(), "audio/flac")
         data = {"model": self.model, "response_format": "verbose_json", "prompt": _whisper_prompt(block)}
@@ -252,7 +253,9 @@ class OpenAICompatibleAudio:
                            input={"audio": fingerprint}) as trace:
             try:
                 res = requests.post(f"{self.base_url}/audio/transcriptions", headers=headers, data=data,
-                                    files={"file": (clip.name, clip.read_bytes(), mime)}, timeout=300)
+                                    files={"file": (clip.name, clip.read_bytes(), mime)}, timeout=300,
+                                    allow_redirects=False)
+                refuse_redirect(res, "openai_compatible")
                 res.raise_for_status()
             except (requests.ConnectionError, requests.Timeout) as exc:
                 raise AsrCallError(f"Transcription request failed: {exc}") from exc

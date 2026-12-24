@@ -757,6 +757,23 @@ final class TrackWriter {
         drain()
     }
 
+    var ends: CMTime? { lock.withLock { end.isValid ? end : nil } }
+
+    func fill(from start: CMTime, to stop: CMTime) {
+        var asbd = AudioStreamBasicDescription(mSampleRate: 48000, mFormatID: kAudioFormatLinearPCM,
+                                               mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, mBytesPerPacket: 8,
+                                               mFramesPerPacket: 1, mBytesPerFrame: 8, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+        var format: CMAudioFormatDescription?
+        CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil,
+                                       extensions: nil, formatDescriptionOut: &format)
+        let frames = Int(CMTimeSubtract(stop, start).seconds * 48000)
+        guard let format, frames > 0 else { return }
+        lock.withLock {
+            waiting.append(.silence(from: start, frames: frames, format: format))
+            end = stop
+        }
+    }
+
     /// Writes what is still waiting (at most `timeout` seconds) and ends the track.
     func finish(timeout: TimeInterval) {
         let deadline = Date().addingTimeInterval(timeout)
@@ -833,7 +850,7 @@ final class TrackWriter {
 }
 
 @available(macOS 13.0, *)
-class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBufferDelegate {
+class DualRecorder: NSObject, SCStreamOutput, SCStreamDelegate, AVCaptureAudioDataOutputSampleBufferDelegate {
     var assetWriter: AVAssetWriter!
     var micTrack: TrackWriter!
     var sysTrack: TrackWriter!
@@ -842,7 +859,8 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
     let lock = NSLock()
     
     var captureSession: AVCaptureSession!
-    var scStream: SCStream!
+    var scStream: SCStream?               // (sessionQueue)
+    let callQueue = DispatchQueue(label: "VoiceCoach.SysQueue")
     var isMicMuted = false
 
     // Microphone in use. Session configuration and reconnect run on
@@ -1037,9 +1055,10 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
         // 1. Setup Mic via AVCaptureSession
         captureSession = AVCaptureSession()
         let micOpened = sessionQueue.sync { openInitialMic() }
-        guard micOpened else {
-            print("Error: No microphone found.")
-            exit(1)
+        if !micOpened {   // the call is still worth recording, and a microphone plugged in later joins
+            let refused = [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio))
+            printLine("CAPTURE_WARNING: " + (refused ? "Cora may not use your microphone, so only the call's sound is recorded. Allow it in System Settings, Privacy & Security, Microphone."
+                                                     : "No microphone was found, so only the call's sound is recorded. Connect one and it joins the recording."))
         }
 
         let micOutput = AVCaptureAudioDataOutput()
@@ -1058,27 +1077,22 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
         micOutput.setSampleBufferDelegate(self, queue: DispatchQueue(label: "VoiceCoach.MicQueue"))
         if captureSession.canAddOutput(micOutput) { captureSession.addOutput(micOutput) }
         observeMicLoss()
-        sessionQueue.sync { captureSession.startRunning() }
-        
-        // 2. Setup System Audio via SCK
-        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        guard let display = content.displays.first else {
-            print("Error: No display found for SCK.")
-            exit(1)
+        sessionQueue.sync {
+            captureSession.startRunning()
+            if !micOpened { reconnecting = true; reconnectMic(attempt: 0, retry: nil) }
         }
-        
-        let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
-        let config = SCStreamConfiguration()
-        config.capturesAudio = true
-        config.width = 100
-        config.height = 100
-        config.showsCursor = false
-        // Only the sound is used. Left alone, macOS draws the screen for this stream at up to 60 frames a second.
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
-        
-        scStream = SCStream(filter: filter, configuration: config, delegate: nil)
-        try scStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: DispatchQueue(label: "VoiceCoach.SysQueue"))
-        try await scStream.startCapture()
+
+        // 2. Setup System Audio via SCK
+        do {
+            try await openCallSound()
+        } catch {
+            guard micOpened else { throw error }   // nothing at all to record
+            let allowed = CGPreflightScreenCaptureAccess()
+            FileHandle.standardError.write(Data("dual-capture: call sound: \(error)\n".utf8))
+            printLine("CAPTURE_WARNING: " + (allowed ? "The call's sound cannot be recorded yet; trying again. Your microphone is being recorded."
+                : "Cora may not record the call's sound, so only your microphone is recorded. Allow it in System Settings, Privacy & Security, Screen & System Audio Recording."))
+            if allowed { Task { await self.reopenCallSound() } }   // else every try has macOS ask again
+        }
 
         print("Spike A: Dual-track recording started. Output: \(url.path)")
         fflush(stdout)
@@ -1102,6 +1116,61 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
         if let live = liveAtLaunch { startLive(live, origin: lock.withLock { sessionStart?.seconds }) }
     }
 
+    struct NoDisplay: Error {}
+
+    func openCallSound() async throws {
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard let display = content.displays.first else {
+            throw NoDisplay()
+        }
+
+        let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
+        let config = SCStreamConfiguration()
+        config.capturesAudio = true
+        config.width = 100
+        config.height = 100
+        config.showsCursor = false
+        // Only the sound is used. Left alone, macOS draws the screen for this stream at up to 60 frames a second.
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
+        
+        let stream = SCStream(filter: filter, configuration: config, delegate: self)
+        try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: callQueue)
+        try await stream.startCapture()
+        let late: Bool = sessionQueue.sync {
+            if !stopping { scStream = stream }
+            return stopping
+        }
+        if late { try? await stream.stopCapture() }
+    }
+
+    /// macOS ended the call's sound: sleep, a screen unplugged, its own service restarting, or "Stop sharing"
+    /// in the menu bar. Unnoticed, the rest of the call would hold only the user's side.
+    func stream(_ stream: SCStream, didStopWithError error: Error) {
+        guard sessionQueue.sync(execute: { !stopping && stream === scStream }) else { return }
+        printLine("Call sound lost (\((error as NSError).code)).")
+        if (error as? SCStreamError)?.code == .userStopped {
+            printLine("CAPTURE_WARNING: macOS was told to stop sharing, so only your microphone is recorded from here. To record the call again, stop and start the recording.")
+            return
+        }
+        Task { await self.reopenCallSound() }
+    }
+
+    /// Until it works or the recording ends; the time in between is silence on the call's track.
+    func reopenCallSound() async {
+        for attempt in 0... {
+            try? await Task.sleep(nanoseconds: attempt < 6 ? 500_000_000 : 5_000_000_000)
+            if sessionQueue.sync(execute: { stopping }) { return }
+            do {
+                try await openCallSound()
+                printLine("Call sound is back.")
+                if attempt >= 6 { printLine("CAPTURE_WARNING: The call's sound is being recorded again.") }
+                return
+            } catch {
+                if attempt == 6 { printLine("CAPTURE_WARNING: The call's sound is not reaching Cora; still trying. Your microphone is being recorded.") }
+            }
+        }
+    }
+
     private func dbfs(_ rms: Float) -> Float {
         guard rms > 0.00001 else { return -90 }
         return 20 * log10(rms)
@@ -1119,12 +1188,18 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
         // recording unrecoverable. Finalizing the file we already have is
         // strictly better than losing it entirely.
         do {
-            try await scStream?.stopCapture()
+            try await sessionQueue.sync { scStream }?.stopCapture()
         } catch {
             print("Warning: scStream.stopCapture() failed (\(error)); finalizing the file anyway.")
             fflush(stdout)
         }
 
+        // A side that never made a sound is a silent track, not a missing one: which track is whose must not change.
+        let ends = [micTrack.ends, sysTrack.ends]
+        if let start = lock.withLock({ sessionStart }) {
+            if let end = ends[1], ends[0] == nil { micTrack.fill(from: start, to: end) }
+            if let end = ends[0], ends[1] == nil { sysTrack.fill(from: start, to: end) }
+        }
         micTrack.finish(timeout: 15)
         sysTrack.finish(timeout: 15)
 
@@ -1423,8 +1498,8 @@ func runGapTest(_ path: String) async throws {
         return buffer
     }
     for n in 0..<2000 {
-        if let mic = block(n) { recorder.writeBuffer(mic, to: recorder.micTrack, source: "Mic") }
-        let hole = n < 150 || (n >= 520 && n < 730) || (n >= 1010 && n < 1240 && n % 3 == 0)
+        if ProcessInfo.processInfo.environment["GAP_TEST_NO_MIC"] == nil, let mic = block(n) { recorder.writeBuffer(mic, to: recorder.micTrack, source: "Mic") }
+        let hole = ProcessInfo.processInfo.environment["GAP_TEST_NO_CALL"] != nil || n < 150 || (n >= 520 && n < 730) || (n >= 1010 && n < 1240 && n % 3 == 0)
         // From 30 s on, the call track's clock runs fast.
         if !hole, let call = block(n, early: max(0, n - 1500) * 40) { recorder.writeBuffer(call, to: recorder.sysTrack, source: "Sys") }
     }

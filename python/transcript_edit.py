@@ -46,6 +46,42 @@ def _assign_speaker(seg: dict[str, Any], name: str, role: str, self_name: str | 
     return before, seg["speaker_name"]
 
 
+def _seconds(stamp: Any) -> float:
+    total = 0.0
+    for part in str(stamp or "0").split(":"):
+        total = total * 60 + float(part or 0)
+    return total
+
+
+def carry_over(before: list[dict[str, Any]], segments: list[dict[str, Any]]) -> tuple[int, int]:
+    """A Recording transcribed again keeps what the user corrected: who spoke, by the time it was said,
+    and the words where the engine wrote the same line again. Returns (kept, text corrections not placed)."""
+    spans = [(_seconds(s.get("start")), max(_seconds(s.get("end")), _seconds(s.get("start")) + 1)) for s in segments]
+    kept = lost = 0
+    for old in before:
+        spoke, wrote = old.get("speaker_source") == "manual", old.get("text_source") == "manual"
+        if not (spoke or wrote):
+            continue
+        start = _seconds(old.get("start"))
+        end = max(_seconds(old.get("end")), start + 1)
+        placed = False
+        for seg, (a, b) in zip(segments, spans):
+            shared = min(end, b) - max(start, a)
+            if shared < 0.5 * (b - a):
+                continue
+            if spoke and seg.get("speaker_source") != "manual":
+                seg.update(original_speaker_id=seg.get("speaker_id"), original_speaker_name=seg.get("speaker_name"),
+                           speaker_id=old.get("speaker_id"), speaker_name=old.get("speaker_name"),
+                           speaker_role=old.get("speaker_role", "participant"), speaker_source="manual")
+                kept += 1
+            if wrote and not placed and seg.get("text") == old.get("original_text"):
+                seg.update(original_text=seg["text"], text=old.get("text", ""), text_source="manual")
+                placed = True
+                kept += 1
+        lost += wrote and not placed
+    return kept, lost
+
+
 def apply_edits(recording_id: str, folder: Path, edits: list[dict[str, Any]], self_name: str | None = None) -> dict[str, Any]:
     """Apply a batch of edits. Each edit is one of:
 

@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getPermissionStatus: () => ipcRenderer.invoke('get-permission-status'),
     requestPermissions: () => ipcRenderer.invoke('request-permissions'),
     requestMicrophoneAccess: () => ipcRenderer.invoke('request-microphone-access'),
+    openMicrophoneSettings: () => ipcRenderer.invoke('open-microphone-settings'),
     openScreenRecordingSettings: () => ipcRenderer.invoke('open-screen-recording-settings'),
     openAccessibilitySettings: () => ipcRenderer.invoke('open-accessibility-settings'),
     stopRecording: () => ipcRenderer.invoke('stop-recording'),

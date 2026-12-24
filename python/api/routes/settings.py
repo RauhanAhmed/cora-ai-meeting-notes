@@ -266,7 +266,7 @@ def post_api_credentials_save(req, path: str, body: dict) -> None:
 
 @route("POST", '/api/onboarding/name')
 def post_api_onboarding_name(req, path: str, body: dict) -> None:
-    name = str(body.get("name", "")).strip()
+    name = " ".join(str(body.get("name", "")).split())[:120]
     if not name:
         raise ValueError("Name is empty")
     db.set_setting("pending_self_name", name)
@@ -414,7 +414,8 @@ def get_api_audio_devices(req, path: str, query: dict) -> None:
 def get_api_processing(req, path: str, query: dict) -> None:
     import processing
     hardware = processing.hardware()
-    return req.send_json(dict(preferences=processing.preferences(), notes_are_quick=processing.notes_are_quick(), hardware=hardware, cloud_defaults=processing.cloud_defaults(),
+    return req.send_json(dict(preferences=processing.preferences(), notes_are_quick=processing.notes_are_quick(),
+                              provider_connected=processing.provider_connected(), hardware=hardware, cloud_defaults=processing.cloud_defaults(),
                               recommendation=processing.recommend(hardware),
                               templates=[dict(id=k, name=v[0], description=v[1]) for k, v in processing.TEMPLATES.items()],
                               live=processing.live_choices()))

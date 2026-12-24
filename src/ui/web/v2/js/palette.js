@@ -66,7 +66,7 @@ function drawPalette(){
   host.innerHTML = palette.items.length ? palette.items.map((it, i) => {
     const head = it.group !== group ? `<div class="pg" role="presentation">${esc(it.group)}</div>` : '';
     group = it.group;
-    return `${head}<button type="button" class="pi${i === palette.index ? ' hl' : ''}" role="option" aria-selected="${i === palette.index}" data-palette-index="${i}"><span>${esc(it.label)}</span>${it.hint ? `<span class="s">${esc(it.hint)}</span>` : ''}</button>`;
+    return `${head}<button type="button" id="pi-${i}" class="pi${i === palette.index ? ' hl' : ''}" role="option" aria-selected="${i === palette.index}" data-palette-index="${i}"><span>${esc(it.label)}</span>${it.hint ? `<span class="s">${esc(it.hint)}</span>` : ''}</button>`;
   }).join('') : '<p class="muted" style="padding:10px">Nothing matches.</p>';
   $('#paletteInput')?.setAttribute('aria-activedescendant', `pi-${palette.index}`);
 }

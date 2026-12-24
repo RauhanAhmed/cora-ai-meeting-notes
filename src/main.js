@@ -742,6 +742,10 @@ handleTrusted('request-permissions', () => permissionRequests.run());
 
 handleTrusted('request-microphone-access', () => systemPreferences.askForMediaAccess('microphone'));
 
+handleTrusted('open-microphone-settings', () => {
+  shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone');
+});
+
 handleTrusted('open-screen-recording-settings', () => {
   shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture');
 });

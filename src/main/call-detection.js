@@ -14,6 +14,7 @@ const DISMISSED_MS = 20000;   // a dismissed Call that lets go of the microphone
 const LEFT_LOOKS = 3;
 const LEFT_CHECK_MS = 5000;   // between two looks at a call app that let go of the microphone
 const LEFT_ASK_MS = 60000;    // then the user is asked, when Cora cannot tell
+const SWITCH_MS = 3000;       // another call app on the microphone, and the recorded one silent, for this long: a new call
 const QUIET_MS = 30000;       // an app off the microphone that has closed its sound this long has left the call
 const SOUND_GAP_MS = 5000;    // an app that closes its sound this long during a call says nothing by it
 
@@ -54,6 +55,9 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
   // none, undefined where macOS does not tell (before 14.2).
   let micCall;
   let dismissed = false;   // the last prompt was answered with Dismiss
+  let refused = null;      // the app of a dismissed Call, once another app's Call is offered: not to be offered again
+  let micIds = [];
+  let sourceHeard = false; // the app of the Call being recorded has had its sound open
   // What macOS says about sound played (mic-watch SOUND_APPS). A call app keeps its sound open through a
   // call, muted or not, and closes it on leaving: for the apps Cora cannot look into, that is the end.
   let sounds = [];
@@ -106,6 +110,7 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
 
   const startFromCall = () => {
     startedFromCall = true;
+    sourceHeard = isAmong(currentCall.label, sounds);
     startRecording(currentCall.label);
   };
 
@@ -130,14 +135,22 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
   }
 
   function showBanner() {
-    notification.on('click', startFromCall);
-    notification.on('action', startFromCall);
+    const call = currentCall;   // macOS keeps the banner: one for a Call that is over starts nothing
+    const start = () => { if (promptState.phase === 'banner' && currentCall === call && !isCapturing()) startFromCall(); };
+    notification.on('click', start);
+    notification.on('action', start);
     notification.show();
   }
 
   function detected(call, signal) {
     followup.stop(); // a live Call found by any signal ends the follow-up
     setCallLive(true);
+    if (signal === 'mic' && call.label === refused) return;
+    // Another call app on the microphone is another Call, whatever was said to the one before.
+    if (promptState.phase !== 'idle' && !isCapturing() && signal === 'mic' && currentCall && call.label !== currentCall.label) {
+      refused = dismissed ? currentCall.label : null;
+      step({ type: 'call-ended' });
+    }
     if (promptState.phase !== 'idle' || isCapturing()) return;
     currentCall = call;
     dismissed = false;
@@ -182,6 +195,8 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
   function onMicApps(ids) {
     const was = micCall;
     micCall = callUsingMic(ids);
+    micIds = ids;
+    movedOn();
     if (micCall) {
       left += 1;
       if (!(was || leftCall) || (was || leftCall).label !== micCall.label) { heard = false; steady = true; }
@@ -206,8 +221,24 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
 
   function onSoundApps(ids) {
     sounds = ids;
+    if (startedFromCall && isAmong(currentCall.label, sounds)) sourceHeard = true;
+    movedOn();
     listen();
     watchSound();
+  }
+
+  // From one call straight into another in a different app: the Recording of the first ends and the
+  // second is offered. Still open (muted, or on hold), the first goes on.
+  function movedOn() {
+    const next = micCall;
+    const other = () => startedFromCall && micCall && micCall.label === next.label && next.label !== currentCall.label
+      && sourceHeard && !isAmong(currentCall.label, sounds) && !isAmong(currentCall.label, micIds);
+    if (!next || !other()) return;
+    clock.setTimeout(() => {
+      if (!other() || !(isCapturing() || isPaused())) return;
+      ended('meeting-ended');
+      detected(next, 'mic');
+    }, Math.max(SWITCH_MS, next.waitMs));
   }
 
   function listen() {
@@ -278,6 +309,7 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
   // Recording started from the tray or floater outlives a Call it overlaps.
   function ended(reason) {
     dismissed = false;
+    refused = null;
     micOnAt = null; // a later Call is not timed from a mic-on that preceded this one
     setCallLive(false);
     step({ type: 'call-ended' });
