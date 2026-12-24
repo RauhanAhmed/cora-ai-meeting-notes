@@ -169,3 +169,15 @@ test('every Settings panel renders, and saves through the classic APIs', async (
   const post = p.posts().find((c) => c.url === '/api/surfaces/action');
   assert.deepEqual([post.body.plugin_id, post.body.values], ['p-one', { usage_instructions: 'One line per task' }]);
 });
+
+test('Settings warns, highlighted, while no AI provider writes the notes, and leads to connecting one', async () => {
+  let p = await open();
+  await p.run('go("settings", { panel: "models" })');
+  assert.equal(p.$('[data-no-provider]'), null);
+  p = await open({ '/api/processing': { ...base()['/api/processing'], notes_are_quick: true } });
+  await p.run('go("settings", { panel: "models" })');
+  assert.match(text(p.$('[data-no-provider]')), /No AI provider connected.*Nothing leaves this Mac/s);
+  await p.click('[data-no-provider] [data-settings-panel="models-where"]');
+  assert.ok(p.$('#settingsPanel #byomSaveBtn'));
+  assert.ok(p.$('[data-no-provider]'));
+});

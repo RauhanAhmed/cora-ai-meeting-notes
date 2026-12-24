@@ -414,7 +414,7 @@ def get_api_audio_devices(req, path: str, query: dict) -> None:
 def get_api_processing(req, path: str, query: dict) -> None:
     import processing
     hardware = processing.hardware()
-    return req.send_json(dict(preferences=processing.preferences(), hardware=hardware, cloud_defaults=processing.cloud_defaults(),
+    return req.send_json(dict(preferences=processing.preferences(), notes_are_quick=processing.notes_are_quick(), hardware=hardware, cloud_defaults=processing.cloud_defaults(),
                               recommendation=processing.recommend(hardware),
                               templates=[dict(id=k, name=v[0], description=v[1]) for k, v in processing.TEMPLATES.items()],
                               live=processing.live_choices()))

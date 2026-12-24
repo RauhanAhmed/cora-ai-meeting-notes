@@ -52,9 +52,10 @@ final class MicApps {
     private var watched: Set<AudioObjectID> = []
     private var last: [String: String] = [:]
     private var pending = false
+    private var settle = 0
 
-    private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
-        AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+    private static func address(_ selector: AudioObjectPropertySelector, _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> AudioObjectPropertyAddress {
+        AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: kAudioObjectPropertyElementMain)
     }
     private func processes() -> [AudioObjectID] {
         var address = Self.address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
@@ -78,12 +79,19 @@ final class MicApps {
         if pending { return }
         pending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.pending = false; self.refresh() }
+        settle += 1
+        let mine = settle   // an app that has only just appeared may start in between, unannounced
+        for delay in [0.4, 1.5] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { if mine == self.settle { self.refresh() } } }
     }
     private func refresh() {
         let ids = processes()
         for id in ids where !watched.contains(id) {
-            for selector in [kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput] {
-                var address = Self.address(selector)
+            // macOS never announces IsRunningInput and IsRunningOutput themselves (seen on macOS 26):
+            // these change with them, and are announced.
+            for (selector, scope) in [(kAudioProcessPropertyIsRunning, kAudioObjectPropertyScopeGlobal),
+                                      (kAudioProcessPropertyDevices, kAudioObjectPropertyScopeInput),
+                                      (kAudioProcessPropertyDevices, kAudioObjectPropertyScopeOutput)] {
+                var address = Self.address(selector, scope)
                 AudioObjectAddPropertyListenerBlock(id, &address, DispatchQueue.main) { [weak self] _, _ in self?.soon() }
             }
         }

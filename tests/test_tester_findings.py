@@ -125,3 +125,25 @@ def test_a_run_is_marked_only_while_it_runs_and_only_with_the_usual_choices(monk
         with pytest.raises(RuntimeError):
             routes._process_recording(None, path, {"id": "r1", **extra})
     assert seen == [("mark", "r1", True)] + [("clear", "r1")] * 4
+
+
+def test_with_no_provider_connected_a_cloud_profile_runs_on_this_mac(monkeypatch):
+    import credentials
+    import db
+    import policy
+    import processing
+    from pipeline import config, local_engine
+    db.init_db()
+    monkeypatch.setattr(policy, "lockdown_enabled", lambda: False)
+    saved = dict(mode="cloud", transcription="gemini", provider="gemini", model="gemini-x")
+    monkeypatch.setattr(processing, "preferences", lambda: processing.validate(saved))
+    presets = {"gemini": {"configured": False}, "groq": {"configured": False}}
+    monkeypatch.setattr(credentials, "get_public_status", lambda: {"presets": presets})
+    monkeypatch.setattr(config, "resolve_llm_model", lambda: config.QUICK_NOTES)
+    out = processing.resolve()
+    assert (out["mode"], out["transcription"], out["provider"], out["model"]) == ("local_light", "local", "local_mlx", "")
+    assert processing.notes_are_quick()
+    assert "nemotron" in local_engine.SPEECH_DEFAULT
+    assert processing.resolve({"mode": "cloud", "provider": "gemini", "transcription": "gemini"})["provider"] == "gemini"  # asked for by name
+    presets["gemini"]["configured"] = True
+    assert processing.resolve()["provider"] == "gemini" and not processing.notes_are_quick()

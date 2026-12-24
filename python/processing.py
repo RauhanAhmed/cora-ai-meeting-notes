@@ -139,7 +139,37 @@ def resolve(overrides=None):
         out.update(mode='local_light' if out['mode'] == 'cloud' else out['mode'], transcription='local')
         if not text_ok:
             out.update(provider='local_mlx', model='')
+    elif not overrides:
+        out = _on_this_mac_without_a_provider(out)
     return out
+
+
+def _on_this_mac_without_a_provider(profile):
+    """A saved cloud profile with no AI provider connected runs on this Mac: the speech model and
+    quick notes (or the downloaded notes model), so a recording never fails for want of a key."""
+    hosted_speech = profile['transcription'] != 'local'
+    hosted_notes = profile['provider'] not in ('local_mlx', 'ollama', 'lmstudio', 'custom')
+    if not (hosted_speech or hosted_notes):
+        return profile
+    import credentials
+    try:
+        presets = credentials.get_public_status()['presets']
+    except Exception as exc:  # noqa: BLE001 - unknown is not "none": go on as saved
+        print(f'[processing] connected providers unknown: {type(exc).__name__}', flush=True)
+        return profile
+    if any(preset.get('configured') for preset in presets.values()):
+        return profile
+    out = {k: v for k, v in profile.items() if k != 'speech_provider'}
+    out['transcription'] = 'local'
+    if hosted_notes:
+        out.update(mode='local_light', provider='local_mlx', model='')
+    return out
+
+
+def notes_are_quick():
+    """Whether the next notes are quick notes: no AI provider in use, no notes model on this Mac."""
+    from pipeline import config
+    return resolve()['provider'] == 'local_mlx' and config.resolve_llm_model() == config.QUICK_NOTES
 
 
 PROVIDER_NAMES = dict(gemini='Google Gemini', openai='OpenAI', groq='Groq', anthropic='Anthropic', openrouter='OpenRouter',

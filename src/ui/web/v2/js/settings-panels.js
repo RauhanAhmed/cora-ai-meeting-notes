@@ -63,8 +63,18 @@ defineSettingsPanel('meeting-types', { title: 'Meeting types', async render(host
     <button class="btn pri" type="button" data-save-meeting-types>Save</button>`;
 } });
 
+// Shown while no AI writes the notes: no provider connected and no notes model on this Mac.
+async function noProviderWarning(connectButton){
+  const { notes_are_quick: quick } = await api('/api/processing').catch(() => ({}));
+  if(!quick) return '';
+  return `<div class="warnbox" role="note" data-no-provider><div><strong>No AI provider connected</strong>
+    <p>Calls are transcribed on this Mac, and notes are quick notes: lines picked from the transcript, not written by AI. Nothing leaves this Mac. Connect a provider for full written notes; it then receives the transcript.</p></div>
+    ${connectButton ? '<button class="btn pri" type="button" data-settings-panel="models-where">Connect a provider</button>' : ''}</div>`;
+}
+
 defineSettingsPanel('models', { title: 'Transcription & notes', async render(host){
   host.innerHTML = `${head('Transcription & notes', 'What turns a recording into a transcript and notes, and where that happens.')}
+    ${await noProviderWarning(true)}
     <div class="proc" id="settingsProcessing"><p class="loading">Loading…</p></div><h3 class="sec">Local models</h3><div id="settingsModelRows"></div>`;
   await loadProcessingControls('#settingsProcessing');
   await renderSettingsModels();
@@ -91,7 +101,7 @@ async function renderSettingsModels(){
 }
 
 defineSettingsPanel('models-where', { title: 'AI providers', async render(host){
-  host.innerHTML = head('AI providers', 'Connect the AI services you want to use. Models on this Mac keep meetings here; the others receive what you choose to send.');
+  host.innerHTML = head('AI providers', 'Connect the AI services you want to use. Models on this Mac keep meetings here; the others receive what you choose to send.') + await noProviderWarning(false);
   unpark('byom', host);
   await loadProviderSettings();
 } });
