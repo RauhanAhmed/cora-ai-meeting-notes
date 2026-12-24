@@ -4,6 +4,8 @@
 
 - **Who said what, from the call app's own tiles.** Cora now reads the speaking mark on each participant's tile in Slack huddles, Google Meet, Microsoft Teams and Zoom, in the desktop apps and in the browser (Safari included). Teams meeting windows used to be skipped.
 - Slack and other Electron or Chromium apps now expose their tiles from the first call: Cora asked for them so often that they never switched on.
+- If Cora ever crashes, recording stops and its background service ends with it. Before, the recorder could go on with no app on screen, and the leftover service kept Cora from starting again.
+- English spoken with an Indian accent is no longer sometimes written in Hindi letters.
 - People talking over each other are tracked separately, and a turn ends when its mark goes away; before, silence kept crediting the last speaker.
 - Speaker turns are lined up with the audio file's own start instead of the watcher's.
 - Call apps light a tile a moment after the voice. Cora measures that delay from each recording's own audio and corrects it.
