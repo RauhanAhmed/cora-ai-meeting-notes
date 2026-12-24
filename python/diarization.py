@@ -12,6 +12,7 @@ plugins/coaching/ instead; this module only fires the after_meeting Hook
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import json
 import re
 import shutil
@@ -179,7 +180,12 @@ def diarization_schema() -> dict[str, Any]:
 
 
 def timestamp_seconds(value: str) -> int:
-    start = str(value).strip().split("-", 1)[0].strip()
+    return _timestamp_seconds(str(value))
+
+
+@functools.lru_cache(maxsize=16384)   # the meeting list asks for every line of every meeting, the same few thousand times
+def _timestamp_seconds(value: str) -> int:
+    start = value.strip().split("-", 1)[0].strip()
     parts = [int(item) for item in re.findall(r"\d+", start)]
     if len(parts) >= 3:
         return parts[-3] * 3600 + parts[-2] * 60 + parts[-1]

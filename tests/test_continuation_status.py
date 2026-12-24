@@ -124,3 +124,10 @@ def test_deleting_a_meeting_takes_its_unmerged_additions_along(finished_recordin
     db.create_recording(folder.name, str(folder), "", "2026-09-25T11:00:00", 5, 1, {"continues_recording_id": finished_recording})
     deletion.delete_meeting(finished_recording, trash=tmp_path)
     assert db.get_recording(folder.name) is None and not folder.exists() and (tmp_path / f"Cora {folder.name}").is_dir()
+
+
+def test_an_addition_cut_off_by_a_quit_is_found_at_the_next_start(port, finished_recording):
+    db.create_pending_recording("meeting_cut_1", "meeting_cut_1", "2026-09-25T11:00:00", "recording", continues_recording_id=finished_recording)
+    status, answer = request(port, "GET", "/api/recordings/unfinished")
+    assert status == 200 and {"id": "meeting_cut_1", "analysis_stage": "recording"} in answer["pending"]
+    assert "meeting_cut_1" not in [r["id"] for r in views.all_recordings()]   # why the list alone is not enough

@@ -35,6 +35,14 @@ def get_db():
     conn.execute("PRAGMA secure_delete=ON")  # what is deleted is overwritten, not only unlinked
     return conn
 
+def hold_open():
+    """For the service: closing the last connection makes SQLite fold its log into the file, which costs more than
+    most requests. One that stays open and idle spares every request that. Keep the result."""
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False)
+    conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
+    return conn
+
+
 def init_db():
     with get_db() as conn:
         conn.execute('''
@@ -370,6 +378,13 @@ def get_pending_recording(source_stem):
                 d[k] = json.loads(d[k]) if d.get(k) else {}
             return d
         return None
+
+def pending_recordings():
+    """Every live row, also one being added to a meeting, which the meeting list leaves out."""
+    with get_db() as conn:
+        return [{"id": r["id"], "analysis_stage": r["status"]} for r in conn.execute(
+            "SELECT id, status FROM recordings WHERE status IN ('recording', 'paused', 'processing')")]
+
 
 def set_pending_recording_status(recording_id, status):
     with get_db() as conn:

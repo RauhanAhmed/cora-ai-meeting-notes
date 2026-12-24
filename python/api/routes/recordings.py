@@ -40,7 +40,7 @@ def get_api_dashboard(req, path: str, query: dict) -> None:
 
 @route("GET", '/api/recordings/unfinished')
 def get_api_recordings_unfinished(req, path: str, query: dict) -> None:
-    return req.send_json({"ids": db.unfinished_runs()})
+    return req.send_json({"ids": db.unfinished_runs(), "pending": db.pending_recordings()})
 
 
 @route("GET", '/api/recording')
