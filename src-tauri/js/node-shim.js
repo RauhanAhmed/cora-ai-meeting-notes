@@ -651,7 +651,7 @@
         inc.statusCode = msg.status; inc.headers = msg.headers || {};
         var body = bufFromB64(msg.b64 || '');
         if (msg.file && rq._keepsFile) inc._file = msg.file;
-        else if (msg.file) { body = fs.readFileSync(msg.file); fs.rmSync(msg.file); }
+        else if (msg.file) { try { body = fs.readFileSync(msg.file); fs.rmSync(msg.file); } catch (e) { rq.emit('error', e); return; } }
         rq.emit('response', inc);
         inc.emit('data', (inc._enc === 'utf8' || inc._enc === 'utf-8') ? utf8String(body) : body);
         inc.emit('end');
