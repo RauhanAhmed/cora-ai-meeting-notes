@@ -60,10 +60,20 @@ const PAGE_SCHEME = 'cora://localhost/';
 const shownUrl = (url) => (url.startsWith(PAGE_SCHEME) ? fileUrl(path.join(boot.uiDir, url.slice(PAGE_SCHEME.length))) : url);
 
 class WebContents extends EventEmitter {
-  constructor(id) { super(); this.id = id; this._loading = true; this._gone = false; }
+  constructor(id) { super(); this.id = id; this._loading = true; this._gone = false; this._held = []; }
   isLoading() { return this._loading; }
   isDestroyed() { return this._gone; }
-  send(channel, ...args) { if (!this._gone && !this._loading) native('win.send', { win: this.id, channel, args }); }
+  // What is sent while the page loads is handed over once it is there: the page asked for its state as
+  // its scripts ran, and would miss a change made between that and the end of loading.
+  send(channel, ...args) {
+    if (this._gone) return;
+    if (!this._loading) native('win.send', { win: this.id, channel, args });
+    else { this._held.push([channel, args]); if (this._held.length > 200) this._held.shift(); }
+  }
+  _loaded() {
+    this._loading = false;
+    for (const [channel, args] of this._held.splice(0)) this.send(channel, ...args);
+  }
   executeJavaScript(code) { return later('win.run', { win: this.id, code }); }
 }
 
@@ -84,6 +94,7 @@ class BrowserWindow extends EventEmitter {
   }
   _load(url) {
     this.webContents._loading = true;
+    this.webContents._held = [];
     native('win.load', { win: this.id, url });
     // WebKit reports no failed load: no finished page in a while counts as one.
     clearTimeout(this._loadTimer);
@@ -219,7 +230,7 @@ const from = {
     const w = windows.get(win);
     if (!w) return;
     clearTimeout(w._loadTimer);
-    w.webContents._loading = false;
+    w.webContents._loaded();
     w.webContents.emit('did-finish-load');
   },
   close({ win }) {

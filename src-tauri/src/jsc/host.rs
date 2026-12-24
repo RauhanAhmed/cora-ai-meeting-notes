@@ -562,6 +562,13 @@ fn http_request(a: &Value) {
             curl_request(&url, &method, &headers, &body)
         };
         match res {
+            Ok((status, resp_headers, data)) if method == "GET" && data.len() as u64 > LARGE => {
+                let file = download_file();
+                send(&tx, match std::fs::write(&file, &data) {
+                    Ok(()) => json!({ "ev": "res", "id": id, "status": status, "headers": resp_headers, "file": file }),
+                    Err(e) => json!({ "ev": "reqerr", "id": id, "message": e.to_string() }),
+                })
+            }
             Ok((status, resp_headers, data)) => send(&tx, json!({ "ev": "res", "id": id, "status": status, "headers": resp_headers, "b64": b64(&data) })),
             Err(e) => send(&tx, json!({ "ev": "reqerr", "id": id, "message": e })),
         }
@@ -605,9 +612,12 @@ fn plain_request(url: &str, method: &str, headers: &[(String, String)], body: &[
 
 /// A larger answer stays in a file: passing an update of 250 MB through JavaScript would stall Cora.
 const LARGE: u64 = 1 << 20;
-fn curl_get(url: &str, headers: &[(String, String)]) -> Result<(u16, String), String> {
+fn download_file() -> String {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let file = std::env::temp_dir().join(format!("cora-get-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst))).to_string_lossy().into_owned();
+    std::env::temp_dir().join(format!("cora-get-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst))).to_string_lossy().into_owned()
+}
+fn curl_get(url: &str, headers: &[(String, String)]) -> Result<(u16, String), String> {
+    let file = download_file();
     let mut c = Command::new("/usr/bin/curl");
     c.args(["-sS", "-L", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "30", "-o", &file, "-w", "%{http_code}"]);
     for (k, v) in headers {
