@@ -165,6 +165,7 @@ def read_tiles(folder: Path, audio_path: Path, part: int = 1,
 MIN_TURN_S = 1.0     # shorter than this is an "mm-hm" or a blink of a tile, not a turn
 BLIP_S = 0.3         # a crackle or a flicker between two tracks
 ECHO_FADE_DB = 3.0   # how fast the room goes quiet after the call does, per step
+LATE_STEPS = 10      # how late a model may time a word, in steps
 CLEAR_DB = 6.0       # one track this much louder than the other says who spoke
 
 
@@ -192,11 +193,31 @@ def track_sides(levels: list[list[float]]) -> list[Optional[str]]:
 
 
 def side_of(sides: list[Optional[str]], start_sec: float, end_sec: float) -> Optional[str]:
-    """guess_speaker_from_tracks for one line, from track_sides."""
+    """guess_speaker_from_tracks for one line, from track_sides. A line in silence
+    was said just before: speech models time short words up to a second late."""
     first = max(0, round(start_sec / _STEP))
-    heard = sides[first:max(first + 1, round(end_sec / _STEP))]
+    last = max(first + 1, round(end_sec / _STEP))
+    heard = sides[first:last]
+    if not any(heard):
+        before = next((i for i in range(min(first, len(sides)) - 1, max(-1, first - LATE_STEPS - 1), -1) if sides[i]), None)
+        heard = sides[max(0, before - 4):before + 1] if before is not None else []
     me, call = heard.count("me"), heard.count("call")
     return None if not me + call else "You" if me > call else "Participant"
+
+
+def both_heard(sides: list[Optional[str]], start_sec: float, end_sec: float) -> bool:
+    """A line about as much you as the call: two people at once, or your own voice
+    coming back a second later through someone's loudspeaker."""
+    heard = sides[max(0, round(start_sec / _STEP)):round(end_sec / _STEP)]
+    me, call = heard.count("me"), heard.count("call")
+    return min(me, call) >= 0.4 * (me + call) > 0
+
+
+def louder_side(levels: list[list[float]], start_sec: float, end_sec: float) -> str:
+    """The last word on a line too quiet for track_sides: the louder track's side."""
+    first = max(0, round(start_sec / _STEP))
+    mic, call = (track[first:max(first + 1, round(end_sec / _STEP))] for track in levels)
+    return "Participant" if mic and call and max(call) > max(mic) else "You"
 
 
 def voice_changes(timeline: list[dict[str, Any]], levels: list[list[float]]) -> list[float]:
@@ -314,7 +335,7 @@ def _guess_remote_speakers(folder: Path, segments: list[dict[str, Any]], roster:
 
 
 def attribute_speaker(start_sec: float, end_sec: float, timeline: list[dict[str, Any]], track_guess: Optional[str],
-                      other_name: Optional[str] = None) -> tuple[Optional[str], Optional[str]]:
+                      other_name: Optional[str] = None, both: bool = False) -> tuple[Optional[str], Optional[str]]:
     """(speaker, source) for one segment, from two witnesses: the mic/call
     tracks say *you* or *someone else*, the call app's tiles say who. Source is
     "tiles" when the tiles decided, None when only the tracks did.
@@ -325,6 +346,7 @@ def attribute_speaker(start_sec: float, end_sec: float, timeline: list[dict[str,
     - Tracks say you: you, unless someone else's tile was lit for most
       of the segment and yours, which does light in this Recording, stayed
       dark. That is the call playing through the speakers into the mic.
+    - Tracks as much one as the other (`both`): you, if your tile was lit longest.
     - Tracks silent: whoever's tile was lit."""
     lit: dict[str, float] = {}
     own_tile_works = False
@@ -348,7 +370,7 @@ def attribute_speaker(start_sec: float, end_sec: float, timeline: list[dict[str,
     if track_guess == "You":
         leaked = clear and own_tile_works and you == 0 and longest >= 0.5 * duration
         return (other, "tiles") if leaked else ("You", None)
-    if track_guess is None and you >= enough and you > longest:
+    if (track_guess is None or both) and you >= enough and you > longest:
         return "You", "tiles"
     if clear:
         return other, "tiles"

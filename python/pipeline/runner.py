@@ -19,7 +19,7 @@ from .config import resolve_whisper_model
 from . import local_engine
 from .llm import UNTRUSTED, _last_llm_stats
 from .notes import _markdown_bullets
-from .speakers import both_track_levels, read_tiles, side_of, timeline_name, track_sides, voice_changes, write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_ax_participants, attribute_speaker, resolve_other_participant_name
+from .speakers import both_heard, both_track_levels, louder_side, read_tiles, side_of, timeline_name, track_sides, voice_changes, write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_ax_participants, attribute_speaker, resolve_other_participant_name
 from .transcriber import transcriber
 from . import romanize
 from .context import build_context
@@ -283,7 +283,11 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         track_guess = (side_of(part_sides[part], part_start, part_end) if part_sides[part]
                        else guess_speaker_from_tracks(part_files[part], part_start, part_end))
         spk_name, spk_source = attribute_speaker(part_start, part_end, tiles, track_guess,
-                                                 other_participant_name if everyone_seen else None)
+                                                 other_participant_name if everyone_seen else None,
+                                                 both_heard(part_sides[part], part_start, part_end))
+        if not spk_name and part_sides[part]:   # never your full name: your other lines say "You"
+            spk_name = louder_side(part_levels[part], part_start, part_end)
+            spk_name = other_participant_name or spk_name if spk_name == "Participant" and everyone_seen else spk_name
         spk_name = spk_name or db.get_setting("pending_self_name") or "You"
         if spk_source:
             marks["speaker_source"] = spk_source
