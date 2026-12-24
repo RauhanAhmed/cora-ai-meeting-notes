@@ -17,6 +17,7 @@ and nothing is downloaded: a missing model is LIVE_ERROR model_missing.
 from __future__ import annotations
 
 import argparse
+import gc
 import math
 import os
 import queue
@@ -30,6 +31,7 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import live_whisper  # noqa: E402
+import power  # noqa: E402
 
 ENGINE = "transcribe_cpp"
 THREADS = 2       # per track; a call must keep the other cores
@@ -37,9 +39,6 @@ FEED_S = 0.5      # audio handed to the model at a time
 SKIP_AFTER_S = 15.0   # this far behind the call, captions jump ahead ...
 GIVE_UP_S = 2.0       # ... to about here; at the end, nothing older is still decoded
 NICE = 5              # the call and whatever the person is doing come first
-HOT = 2               # macOS's heat level (0 none, 1 warm, 2 it slows the Mac down): captions rest from here ...
-HEAT_EVERY_S = 10.0   # ... and return once it is below HOT for REST_S
-REST_S = 60.0
 
 
 class StreamLive(live_whisper.WhisperLive):
@@ -92,34 +91,6 @@ class StreamLive(live_whisper.WhisperLive):
         if self.stream is not None:
             self.stream.close()
         self.stream, self.fed = None, 0
-
-
-class Heat:
-    """Whether captions should rest because the Mac is hot. The recording goes on,
-    and the full transcript is made from it."""
-    def __init__(self, level: Callable[[], int], clock: Callable[[], float] = time.monotonic) -> None:
-        self.level, self.clock, self.asked, self.hot_at = level, clock, -math.inf, -math.inf
-
-    def resting(self) -> bool:
-        now = self.clock()
-        if now - self.asked >= HEAT_EVERY_S:
-            self.asked = now
-            if self.level() >= HOT:
-                self.hot_at = now
-        return now - self.hot_at < REST_S
-
-
-def heat_level() -> Callable[[], int]:
-    """Reads macOS's own heat level; always 0 where it cannot be read."""
-    import ctypes
-    try:
-        system = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
-        token, state = ctypes.c_int(), ctypes.c_uint64()
-        if system.notify_register_check(b"com.apple.system.thermalpressurelevel", ctypes.byref(token)) != 0:
-            return lambda: 0
-        return lambda: state.value if system.notify_get_state(token, ctypes.byref(state)) == 0 else 0
-    except (OSError, AttributeError):
-        return lambda: 0
 
 
 class Loudness:
@@ -204,9 +175,11 @@ def split_frames(stdin):
 
 
 def run_both(frames, open_model: Callable, model: str, emit: Callable[[str, dict], None] = live_whisper.emit_line,
-             heat: Heat | None = None) -> int:
+             rest: power.Rest | None = None) -> int:
     """Both sides of the call on one loaded model. The other side streams; your
-    phrases are decoded in between (the model does one thing at a time)."""
+    phrases are decoded in between (the model does one thing at a time). While the
+    Mac struggles nothing is decoded and the model is not in memory; the recording
+    goes on, and the full transcript is made from it."""
     inbox: "queue.Queue" = queue.Queue()
     ended = threading.Event()
 
@@ -217,28 +190,40 @@ def run_both(frames, open_model: Callable, model: str, emit: Callable[[str, dict
         inbox.put(None)
     threading.Thread(target=reader, daemon=True).start()
     tracks = ("mic", "sys")
-    try:
-        open_stream, transcribe = open_model()
-    except FileNotFoundError:
-        return [emit("LIVE_ERROR", {"track": t, "code": "model_missing"}) for t in tracks] and 3
-    except Exception as exc:  # noqa: BLE001
-        return [emit("LIVE_ERROR", {"track": t, "code": "model_load_failed_" + type(exc).__name__.lower()[:40]}) for t in tracks] and 3
-    for t in tracks:
-        emit("LIVE_ENGINE", {"track": t, "engine": ENGINE, "model": model})
     loudness = Loudness()
-    call, mic = StreamLive("sys", open_stream, emit), MicLive("mic", transcribe, emit, loudness=loudness)
-    skipping = resting = False
+    call, mic = StreamLive("sys", None, emit), MicLive("mic", None, emit, loudness=loudness)
+
+    def load() -> bool:
+        try:
+            call.recognize, mic.recognize = open_model()
+        except Exception as exc:  # noqa: BLE001
+            code = "model_missing" if isinstance(exc, FileNotFoundError) else "model_load_failed_" + type(exc).__name__.lower()[:40]
+            for t in tracks:
+                emit("LIVE_ERROR", {"track": t, "code": code})
+            return False
+        for t in tracks:
+            emit("LIVE_ENGINE", {"track": t, "engine": ENGINE, "model": model})
+        return True
+
+    skipping, resting = False, None
+    if (rest is None or not rest.why()) and not load():
+        return 3
     try:
         while (item := inbox.get()) is not None:
             track, chunk, arrived = item
             behind = time.monotonic() - arrived
-            if heat is not None and heat.resting() != resting:
-                resting = not resting
-                if resting:
+            why = rest.why() if rest is not None else None
+            if why != resting or (not why and call.recognize is None):
+                if why and not resting:
                     call.drop()
                     mic.drop()
+                    call.recognize = mic.recognize = None
+                    gc.collect()   # about 1 GB of model
+                elif not why and call.recognize is None and not load():
+                    return 3
+                resting = why
                 for t in tracks:
-                    emit("LIVE_STATUS", {"track": t, "state": "paused", "code": "hot"} if resting else {"track": t, "state": "running"})
+                    emit("LIVE_STATUS", {"track": t, "state": "paused", "code": why} if why else {"track": t, "state": "running"})
             if resting:
                 (call if track == "sys" else mic).samples += len(chunk)
                 continue
@@ -320,7 +305,7 @@ def main() -> int:
             os.nice(NICE)
         except OSError:
             pass  # not allowed: run as before
-        return run_both(split_frames(sys.stdin.buffer), lambda: model_calls(args.model), args.model, heat=Heat(heat_level()))
+        return run_both(split_frames(sys.stdin.buffer), lambda: model_calls(args.model), args.model, rest=power.Rest())
     if not args.track:
         parser.error("--track or --both-tracks is required")
     chunks = live_whisper._wav_chunks(args.wav) if args.wav else live_whisper._stdin_chunks(sys.stdin.buffer)
