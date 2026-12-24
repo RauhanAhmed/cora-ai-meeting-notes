@@ -19,7 +19,7 @@ from .config import resolve_whisper_model
 from . import local_engine
 from .llm import UNTRUSTED, _last_llm_stats
 from .notes import _markdown_bullets
-from .speakers import both_heard, both_track_levels, louder_side, read_tiles, side_of, timeline_name, track_sides, voice_changes, write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_ax_participants, attribute_speaker, resolve_other_participant_name
+from .speakers import both_heard, both_track_levels, louder_side, read_tiles, roster_name, side_of, timeline_name, track_sides, voice_changes, write_mic_track_identity, _guess_remote_speakers, _load_continuation_segments, guess_speaker_from_tracks, load_ax_participants, attribute_speaker, resolve_other_participant_name
 from .transcriber import transcriber
 from . import romanize
 from .context import build_context
@@ -281,14 +281,18 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         part_start, part_end = start_sec - part_offsets[part], end_sec - part_offsets[part]
         tiles, everyone_seen = part_tiles[part]
         track_guess = (side_of(part_sides[part], part_start, part_end) if part_sides[part]
-                       else guess_speaker_from_tracks(part_files[part], part_start, part_end))
+                       else guess_speaker_from_tracks(part_files[part], part_start, part_end) if metadata["audio_tracks"] != 1
+                       else None)
         spk_name, spk_source = attribute_speaker(part_start, part_end, tiles, track_guess,
                                                  other_participant_name if everyone_seen else None,
                                                  both_heard(part_sides[part], part_start, part_end))
         if not spk_name and part_sides[part]:   # never your full name: your other lines say "You"
             spk_name = louder_side(part_levels[part], part_start, part_end)
             spk_name = other_participant_name or spk_name if spk_name == "Participant" and everyone_seen else spk_name
-        spk_name = spk_name or db.get_setting("pending_self_name") or "You"
+        # An import has one track: whose voice it is, only the user can say (recording_stage asks).
+        spk_name = spk_name or (db.get_setting("pending_self_name") or "You" if metadata["audio_tracks"] != 1 else "Participant")
+        if spk_source:
+            spk_name = roster_name(spk_name, ax_participants)
         if spk_source:
             marks["speaker_source"] = spk_source
 
@@ -297,7 +301,7 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
             "speaker_id": spk_name,
             "speaker_name": spk_name,
             "start": format_ts(start_sec),
-            "end": format_ts(end_sec),
+            "end": format_ts(max(end_sec, int(start_sec) + 1)),   # whole seconds: a short line is not an empty one
             "text": text,
             "language": "en",
             "emotion": "neutral",
@@ -321,6 +325,14 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         # 2a-ii. Name remote turns the audio couldn't attribute.
         if not model.missing:
             _guess_remote_speakers(folder, aligned_segments, ax_participants, title, model)
+    import transcript_edit
+    kept, lost = transcript_edit.carry_over((db.get_recording_data(folder.name, "diarization") or {}).get("segments") or [], aligned_segments)
+    if kept or lost:
+        print(f"[Local Pipeline] Your corrections: {kept} kept, {lost} no longer fit the new transcript", flush=True)
+    if lost:
+        db.log_notification("Some of your transcript corrections could not be kept",
+                            f"{lost} corrected line{'s' if lost > 1 else ''} came out differently this time. The earlier transcript is kept in the "
+                            "meeting's versions folder.", "warning", folder.name)
     assigned_speakers = {s["speaker_name"] for s in aligned_segments if s["speaker_name"]}
 
     # 2b. If this recording is linked as a continuation of an earlier one,

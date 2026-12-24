@@ -16,7 +16,7 @@ async function showOnboardingStep(index){
   // ONBOARDING_STEPS; positional indexing would show the wrong section for
   // every step after them.
   $$('.onboarding-step').forEach(el => el.hidden = el.dataset.step !== step);
-  $('#onboardingSteps').innerHTML = ONBOARDING_STEPS.map((_, i) => `<span class="${i <= index ? 'done' : ''}"></span>`).join('');
+  $('#onboardingSteps').innerHTML = ONBOARDING_STEPS.slice(1).map((_, i) => `<span class="${i < index ? 'done' : ''}"></span>`).join('');
   if(step === 'permissions') askForPermissions();
   if(step === 'meeting-types') loadOnboardingMeetingTypes();
   if(step === 'models') loadOnboardingModels();
@@ -134,11 +134,16 @@ $('#onboardingAddPerson')?.addEventListener('click', async () => {
   }catch(error){ toast(error.message, true); }
 });
 
+let micRefused = false;
 async function refreshPermissionStatus(){
   if(!window.electronAPI?.getPermissionStatus) return;
   const status = await window.electronAPI.getPermissionStatus();
-  const paint = (el, value) => { el.textContent = value; el.className = 'stage-pill ' + (value === 'granted' ? 'coached' : 'needs_diarization'); };
+  const words = { granted: 'Granted', denied: 'Denied', restricted: 'Not allowed' };
+  const paint = (el, value) => { el.textContent = words[value] || 'Not granted yet'; el.className = 'stage-pill ' + (value === 'granted' ? 'coached' : 'needs_diarization'); };
   paint($('#permMicStatus'), status.microphone);
+  // macOS asks once: after a no, only System Settings can change it.
+  micRefused = status.microphone === 'denied';
+  $('#permMicBtn').textContent = micRefused ? 'Open Settings' : 'Grant';
   paint($('#permScreenStatus'), status.screen);
   if($('#permAccessibilityStatus')) paint($('#permAccessibilityStatus'), status.accessibility);
   // Microphone picker appears once mic access is granted; optional (unset = System default).
@@ -266,7 +271,7 @@ $('#credentialsModal')?.addEventListener('click', (e) => {
 $$('[data-onboarding-next]').forEach(btn => btn.addEventListener('click', () => showOnboardingStep(Math.min(onboardingStepIndex + 1, ONBOARDING_STEPS.length - 1))));
 $$('[data-onboarding-back]').forEach(btn => btn.addEventListener('click', () => showOnboardingStep(Math.max(onboardingStepIndex - 1, 0))));
 
-$('#permMicBtn')?.addEventListener('click', async () => { await window.electronAPI?.requestMicrophoneAccess(); refreshPermissionStatus(); });
+$('#permMicBtn')?.addEventListener('click', async () => { await (micRefused ? window.electronAPI?.openMicrophoneSettings() : window.electronAPI?.requestMicrophoneAccess()); refreshPermissionStatus(); });
 $('#permScreenBtn')?.addEventListener('click', () => window.electronAPI?.openScreenRecordingSettings());
 $('#permAccessibilityBtn')?.addEventListener('click', () => window.electronAPI?.openAccessibilitySettings());
 $('#permRecheckBtn')?.addEventListener('click', refreshPermissionStatus);

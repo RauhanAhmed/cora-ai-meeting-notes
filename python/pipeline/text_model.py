@@ -237,11 +237,13 @@ def list_models(preset: str, *, base_url: Optional[str] = None, api_key: Optiona
     else:
         headers = {"Authorization": f"Bearer {key}"} if key else {}
     try:
-        res = requests.get(f"{url}/models", headers=headers, timeout=MODELS_TIMEOUT_S)
+        res = requests.get(f"{url}/models", headers=headers, timeout=MODELS_TIMEOUT_S, allow_redirects=False)
     except requests.Timeout:
         raise ModelListError(f"{host} did not answer in {MODELS_TIMEOUT_S}s.") from None
     except requests.RequestException:
         raise ModelListError(f"Could not reach {host}. Is it running?") from None
+    if 300 <= res.status_code < 400:
+        raise ModelListError("The endpoint sends requests on to another address. Enter that address instead.")
     if res.status_code in (401, 403):
         raise ModelListError("The provider rejected the API key.")
     if res.status_code == 404:
@@ -285,11 +287,20 @@ def _retrying(call: Callable[[], Any], provider: Optional[str] = None) -> Any:
     raise AssertionError("unreachable")
 
 
+def refuse_redirect(res: Any, provider: Optional[str]) -> None:
+    """The policy (lockdown) allowed the address in Settings, not one the server names: meeting text,
+    audio and keys never follow a redirect. Requests are sent with allow_redirects=False."""
+    if 300 <= res.status_code < 400:
+        raise ProviderNotConfiguredError(provider, "The AI provider's address sends requests on to another one. "
+                                         "Enter the final address in Settings.")
+
+
 def _post(url: str, headers: dict[str, str], payload: dict[str, Any], provider: Optional[str] = None) -> dict[str, Any]:
     import requests
 
     def call() -> dict[str, Any]:
-        res = requests.post(url, headers=headers, json=payload, timeout=90)
+        res = requests.post(url, headers=headers, json=payload, timeout=90, allow_redirects=False)
+        refuse_redirect(res, provider)
         res.raise_for_status()
         return res.json()
     return _retrying(call, provider)
@@ -486,8 +497,11 @@ class FakeText:
 
 def gemini_usage(response: Any) -> dict[str, Any]:
     meta = getattr(response, "usage_metadata", None)
+    candidates = getattr(response, "candidates", None)
+    reason = getattr(candidates[0], "finish_reason", None) if isinstance(candidates, (list, tuple)) and candidates else None
     return {"input_tokens": getattr(meta, "prompt_token_count", None),
-            "output_tokens": getattr(meta, "candidates_token_count", None)}
+            "output_tokens": getattr(meta, "candidates_token_count", None),
+            "finish_reason": str(getattr(reason, "name", reason) or "") or None}
 
 
 class _TracedModels:

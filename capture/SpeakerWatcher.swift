@@ -75,15 +75,15 @@ struct TreeWaker {
 }
 var treeWaker = TreeWaker()
 var outputFile: URL? = nil
-let launchTime = Date()
+let launchTime = ProcessInfo.processInfo.systemUptime   // like the audio, it stands still while the Mac sleeps
 // When the audio file's 0:00 happened. The capture helper opens the mic after
 // this process starts; Electron relays that moment on stdin ("ANCHOR <epoch>").
-var audioAnchor: Date? = nil
+var audioAnchor: Double? = nil   // on this process's clock
 // Apps light the mark a little after the voice starts.
 let indicatorLag = 0.4
 
 func elapsedSeconds() -> Double {
-    return Date().timeIntervalSince(launchTime)
+    return ProcessInfo.processInfo.systemUptime - launchTime
 }
 
 /// A turn on this process's clock, moved onto the audio file's.
@@ -110,7 +110,7 @@ func updateSpeakers(_ speaking: [String: Bool], from app: String, at now: Double
 
 func saveTimeline() {
     tracker.finish(at: elapsedSeconds())
-    let offset = (audioAnchor?.timeIntervalSince(launchTime) ?? 0) + indicatorLag
+    let offset = (audioAnchor ?? 0) + indicatorLag
     if audioAnchor == nil { print("No audio start received; turns stay on this process's clock") }
     guard let outURL = outputFile else { return }
 
@@ -1248,7 +1248,7 @@ DispatchQueue.global(qos: .utility).async {
     while let line = readLine() {
         let parts = line.split(separator: " ")
         guard parts.count == 2, parts[0] == "ANCHOR", let epoch = Double(parts[1]) else { continue }
-        DispatchQueue.main.async { if audioAnchor == nil { audioAnchor = Date(timeIntervalSince1970: epoch) } }
+        DispatchQueue.main.async { if audioAnchor == nil { audioAnchor = elapsedSeconds() - (Date().timeIntervalSince1970 - epoch) } }
     }
 }
 

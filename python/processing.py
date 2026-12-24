@@ -166,6 +166,14 @@ def _on_this_mac_without_a_provider(profile):
     return out
 
 
+def provider_connected():
+    import credentials
+    try:
+        return any(preset.get('configured') for preset in credentials.get_public_status()['presets'].values())
+    except Exception:  # noqa: BLE001 - only words on a page depend on it
+        return False
+
+
 def notes_are_quick():
     """Whether the next notes are quick notes: no AI provider in use, no notes model on this Mac."""
     from pipeline import config

@@ -65,11 +65,11 @@ defineSettingsPanel('meeting-types', { title: 'Meeting types', async render(host
 
 // Shown while no AI writes the notes: no provider connected and no notes model on this Mac.
 async function noProviderWarning(connectButton){
-  const { notes_are_quick: quick } = await api('/api/processing').catch(() => ({}));
+  const { notes_are_quick: quick, provider_connected: connected } = await api('/api/processing').catch(() => ({}));
   if(!quick) return '';
-  return `<div class="warnbox" role="note" data-no-provider><div><strong>No AI provider connected</strong>
-    <p>Calls are transcribed on this Mac, and notes are quick notes: lines picked from the transcript, not written by AI. Nothing leaves this Mac. Connect a provider for full written notes; it then receives the transcript.</p></div>
-    ${connectButton ? '<button class="btn pri" type="button" data-settings-panel="models-where">Connect a provider</button>' : ''}</div>`;
+  return `<div class="warnbox" role="note" data-no-provider><div><strong>${connected ? 'Notes are made without AI' : 'No AI provider connected'}</strong>
+    <p>Calls are transcribed on this Mac, and notes are quick notes: lines picked from the transcript, not written by AI. Nothing leaves this Mac. ${connected ? 'For full written notes, choose your connected provider under Transcription &amp; notes; it then receives the transcript.' : 'Connect a provider for full written notes; it then receives the transcript.'}</p></div>
+    ${connectButton && !connected ? '<button class="btn pri" type="button" data-settings-panel="models-where">Connect a provider</button>' : ''}</div>`;
 }
 
 defineSettingsPanel('models', { title: 'Transcription & notes', async render(host){

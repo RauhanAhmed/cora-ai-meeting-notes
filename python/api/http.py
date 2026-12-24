@@ -68,7 +68,10 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", "0"))
         if length > 1_000_000:
             raise ValueError("Request too large")
-        return json.loads(self.rfile.read(length) or b"{}")
+        body = json.loads(self.rfile.read(length) or b"{}")
+        if not isinstance(body, dict):
+            raise ValueError("The request body must be a JSON object")
+        return body
 
     def serve_file(self, path: Path, cache: bool = True) -> None:
         if not path.is_file():

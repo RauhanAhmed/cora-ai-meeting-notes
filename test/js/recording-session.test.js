@@ -469,3 +469,33 @@ test('elapsed time comes from the injected clock', async () => {
   await clock.advance(65000);
   assert.equal(session.state().elapsedMs, 65000);
 });
+
+test('a helper that cannot start with no lookup pending ends the Recording with a reason', async () => {
+  const enqueued = [];
+  const startHelper = () => { throw new Error('ENOSPC: no space left on device'); };
+  const session = createRecordingSession({ startHelper, api: fakeApi(), clock: fakeClock(), queue: { enqueue: (id) => enqueued.push(id) } });
+  const stopped = [];
+  session.on('stopped', (s) => stopped.push(s));
+  assert.equal(session.start({}).ok, true);
+  await flush();
+  assert.equal(session.state().phase, 'idle');
+  assert.equal(session.state().recordingId, null);
+  assert.match(stopped[0].warning, /no space left/);
+  assert.equal(session.start({}).ok, true, 'the next one can start');
+});
+
+test('capture does not wait for ever for the Microphone setting', async () => {
+  const clock = fakeClock();
+  const starts = [];
+  const helpers = fakeHelpers();
+  const startHelper = (opts) => { starts.push(opts); return helpers.startHelper(opts); };
+  const microphone = { chosen: () => new Promise(() => {}), devices: () => [] };
+  const session = createRecordingSession({ startHelper, api: fakeApi(), clock, queue: { enqueue() {} }, microphone });
+  session.start({});
+  await flush();
+  assert.equal(starts.length, 0);
+  await clock.advance(3000);
+  await flush();
+  assert.equal(starts.length, 1);
+  assert.equal(starts[0].deviceId, null);
+});

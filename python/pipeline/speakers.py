@@ -90,6 +90,10 @@ def _matches_me(turn: dict[str, Any]) -> bool:
     return bool(turn.get("is_self") or same_person_name(turn.get("speaker_name"), _self_name()))
 
 
+def _plain(name: Optional[str]) -> str:
+    return " ".join((name or "").lower().split())
+
+
 def tile_delay(timeline: list[dict[str, Any]], mic: list[float], call: list[float]) -> float:
     """Seconds the tiles light up after the voice they mark (negative: before),
     measured from this Recording: the shift at which "someone else is lit" best
@@ -163,6 +167,12 @@ def read_tiles(folder: Path, audio_path: Path, part: int = 1,
     timeline = load_accessibility_timeline(folder, part)
     if not timeline:
         return [], True
+    # Where the app marks your own tile, someone who shares your first name is not you.
+    mine = {_plain(t.get("speaker_name")) for t in timeline if t.get("is_self")}
+    if mine:
+        mine.add(_plain(_self_name()))
+        for t in timeline:
+            t["me"] = bool(t.get("is_self")) or _plain(t.get("speaker_name")) in mine
     levels = both_track_levels(audio_path) if levels is None else levels
     if not levels:
         return [t for t in timeline if t.get("end_sec", 0.0) - t.get("start_sec", 0.0) <= STUCK_MARK_SECONDS], True
@@ -193,7 +203,7 @@ def track_sides(levels: list[list[float]]) -> list[Optional[str]]:
         echo_db, now = np.empty(n), -100.0
         for i in range(n):
             now = echo_db[i] = max(call[i] + gain, now - ECHO_FADE_DB)
-        me, them = (mic > -45) & (mic >= echo_db + CLEAR_DB), call > -50
+        me, them = (mic > -50) & (mic >= echo_db + CLEAR_DB), call > -50
     else:
         me, them = (mic > -50) & (mic >= call + CLEAR_DB), (call > -50) & (call >= mic + CLEAR_DB)
     return ["me" if m else "call" if c else None for m, c in zip(me, them)]
@@ -264,12 +274,12 @@ def voice_changes(timeline: list[dict[str, Any]], levels: list[list[float]]) -> 
         else:
             spans.append([who, i, i, 1])
 
-    def settle(spans: list[list[Any]], shortest: float) -> list[list[Any]]:
-        """Drop spans heard for less than `shortest`, joining what they parted."""
+    def settle(spans: list[list[Any]], shortest: float, pauses: bool = False) -> list[list[Any]]:
+        """Drop spans heard for less than `shortest` (`pauses`: their own pauses counted), joining what they parted."""
         out: list[list[Any]] = []
         for who, first, last, heard in spans:
             previous = out[-1] if out else None
-            if heard * _STEP < shortest - 1e-6:
+            if (last - first + 1 if pauses else heard) * _STEP < shortest - 1e-6:
                 continue
             # "call" (someone there, no tile lit) goes with any person on the call.
             if previous and (previous[0] == who or "me" not in (previous[0], who) and "call" in (previous[0], who)):
@@ -281,7 +291,7 @@ def voice_changes(timeline: list[dict[str, Any]], levels: list[list[float]]) -> 
         return out
 
     # Blips first: one in the middle of a turn must not make two short halves of it.
-    turns = settle(settle(settle(spans, BLIP_S), MIN_TURN_S / 2), MIN_TURN_S)
+    turns = settle(settle(settle(spans, BLIP_S), MIN_TURN_S / 2), MIN_TURN_S, pauses=True)
 
     cuts = []
     for before, after in zip(turns, turns[1:]):
@@ -300,14 +310,25 @@ def load_ax_participants(path: Path) -> list[str]:
             return []
         cleaned = []
         seen = set()
+        overrides = (db.get_recording_data(path.parent.name, "metadata") or {}).get("participant_overrides") or {}
         for p in data:
             valid = clean_and_validate_participant(p)
+            fixed = overrides.get(p) or overrides.get(valid) or {}   # what the user hid or renamed on the page
+            valid = None if fixed.get("hidden") else fixed.get("display_name") or valid
             if valid and valid.lower() not in seen:
                 seen.add(valid.lower())
                 cleaned.append(valid)
         return cleaned
     except Exception:
         return []
+
+
+def roster_name(name: str, roster: list[str]) -> str:
+    """A tile that shows "Ravi" is the one "Ravi Kumar" on the roster: one person, one name."""
+    if len(name.split()) != 1:
+        return name
+    full = [p for p in roster if len(p.split()) > 1 and same_person_name(p, name)]
+    return full[0] if len(full) == 1 else name
 
 
 def resolve_other_participant_name(participants: list[str]) -> Optional[str]:

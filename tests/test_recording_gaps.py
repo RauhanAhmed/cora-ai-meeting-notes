@@ -1,4 +1,5 @@
 """The call track stays in step with the mic when some of its audio never came."""
+import os
 import shutil
 import subprocess
 import sys
@@ -32,3 +33,15 @@ def test_missing_call_audio_becomes_silence(tmp_path):
     assert np.allclose(call, [5, 10, 15, 20, 25, 30, 34.79], atol=0.06), "each beep where it was, whatever was missing or drifted before it"
     assert mic_length == pytest.approx(40, abs=0.1) and call_length == pytest.approx(39.58, abs=0.1)
     assert "Call track: 8.7s without audio kept as silence" in said
+
+
+@pytest.mark.parametrize("missing, silent, length", [("GAP_TEST_NO_MIC", 0, 36.6), ("GAP_TEST_NO_CALL", 1, 40)])
+def test_a_side_with_no_sound_at_all_is_a_silent_track(tmp_path, missing, silent, length):
+    """No microphone on this Mac, or no permission for the call's sound: both tracks stay in their place."""
+    subprocess.run(["make", "capture/dual-capture"], cwd=ROOT, check=True, capture_output=True)
+    out = tmp_path / "one-sided.mov"
+    subprocess.run([str(CAPTURE), "--gap-test", str(out)], capture_output=True, timeout=60, check=True, env={**os.environ, missing: "1"})
+    heard, _ = beeps(out, silent)
+    other, _ = beeps(out, 1 - silent)
+    assert len(heard) == 0 and len(other) >= 7
+    assert beeps(out, silent)[1] == pytest.approx(length, abs=0.3)

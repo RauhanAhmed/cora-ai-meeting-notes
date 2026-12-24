@@ -52,7 +52,7 @@ function actionItemRow(item){
     <button type="button" class="ck" role="checkbox" aria-checked="${!!item.done}" aria-label="${item.done ? 'Mark not done' : 'Mark done'}" data-tick="${esc(item.id)}">${item.done ? glyph('check') : ''}</button>
     <div class="rbody"><div class="rt" contenteditable="true" role="textbox" aria-label="Action item" data-edit-item="${esc(item.id)}">${esc(item.text)}</div>
       <div class="rmeta">${meta ? `<span>${esc(meta)}</span>` : ''}<span class="chips">${drawChips(mt.rows, item.id)}</span></div></div>
-    <div class="ract">${hover}<button type="button" class="ib" data-delete-item="${esc(item.id)}" aria-label="Delete Action item" title="Delete">${glyph('close')}</button></div></div>`;
+    <div class="ract">${hover}<button type="button" class="ib" data-delete-item="${esc(item.id)}" aria-label="Delete: ${esc(item.text)}" title="Delete">${glyph('close')}</button></div></div>`;
 }
 
 function checklist(){
@@ -480,6 +480,7 @@ addEventListener('click', async event => {
   }
   const del = t.closest('[data-delete-item]');
   if(del){
+    if(!confirm(`Delete “${mt.items.find(i => i.id === del.dataset.deleteItem)?.text || 'this action item'}”?`)) return;
     try{ await api(`/api/action-items/${encodeURIComponent(del.dataset.deleteItem)}/delete`, { method: 'POST', body: '{}' }); mt.selected.delete(del.dataset.deleteItem); await reloadMeeting(); }
     catch(error){ toast(error.message, true); }
     return;

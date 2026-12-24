@@ -67,6 +67,7 @@ const { classifyMeeting, endedBy } = require('./usage');
 const { createLiveTranscript, liveUsagePayload } = require('./live-transcript');
 
 const SPEAKER_DEBOUNCE_MS = 1500;
+const SETTING_MS = 3000;   // the longest a start waits for a setting
 // Draft notes from the Live transcript run before the hand-over to processing
 // (so they never compete with it for the notes model), for at most this long.
 const DRAFT_NOTES_TIMEOUT_MS = 90000;
@@ -87,8 +88,12 @@ function recordingIdAt(ms) {
 // device's id is used. Trade-off: a list older than a port change misses the
 // name match for one start, and the Recording falls back to System default
 // with a notice, rather than every chosen-mic start paying for a listing.
-async function resolveMicrophone(microphone) {
-  const chosen = await Promise.resolve().then(() => microphone.chosen()).catch(() => null);
+async function resolveMicrophone(microphone, clock) {
+  // Capture waits for this answer: with a service too busy to give it, record with the system's microphone.
+  let timer = null;
+  const late = new Promise((resolve) => { timer = clock.setTimeout(() => resolve(null), SETTING_MS); });
+  const chosen = await Promise.race([Promise.resolve().then(() => microphone.chosen()).catch(() => null), late]);
+  clock.clearTimeout(timer);
   const id = chosen && typeof chosen.unique_id === 'string' ? chosen.unique_id : null;
   const name = chosen && typeof chosen.name === 'string' ? chosen.name : null;
   if (!id && !name) return { chosenName: null, deviceId: null };
@@ -136,6 +141,16 @@ function deferredHelper(startHelper, optsPromise) {
   return h;
 }
 
+// startHelper, but one that throws (no room to write, a vanished disk) ends the Recording
+// with a reason like any helper that dies at once, instead of leaving it half started.
+function startOrFail(startHelper, opts) {
+  try {
+    return startHelper(opts);
+  } catch (err) {
+    return deferredHelper(() => { throw err; }, Promise.resolve(opts));
+  }
+}
+
 // Where a Recording was started from, as recording_started reports it.
 const STARTED_FROM = new Set(['new_note', 'tray', 'call_prompt', 'continue']);
 
@@ -154,7 +169,6 @@ async function resolveLive(live) {
   return helper ? { mode, helper } : { mode: 'off', helper: null };
 }
 
-const LIVE_SETTING_MS = 3000;
 const LIVE_MODES = new Set(['on_device', 'on_device_multilingual', 'on_device_hinglish', 'cloud_vertex']);
 
 function createRecordingSession({ startHelper, api, clock, queue, people = {}, microphone = null, live: liveAdapter = null, newRecordingId = recordingIdAt, permissions = {}, resources = null }) {
@@ -333,7 +347,7 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
     const chunkOffset = startedAt - sessionStartedAt;
     const ready = (mic || !micPending) && (liveSetting || !livePending);
     const h = ready
-      ? startHelper(withLive({ ...opts, deviceId: mic ? mic.deviceId : null }, liveSetting))
+      ? startOrFail(startHelper, withLive({ ...opts, deviceId: mic ? mic.deviceId : null }, liveSetting))
       : deferredHelper(startHelper, Promise.all([micPending, livePending]).then(([m, l]) => {
         h.captioned = Boolean(l && l.helper);
         onLiveResolved(l, id, chunkOffset, h);
@@ -384,7 +398,7 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
     const gen = generation;
     // Capture waits for this answer, so it gets a moment and no more.
     let timer = null;
-    const late = new Promise((resolve) => { timer = clock.setTimeout(() => resolve({ mode: 'off', helper: null }), LIVE_SETTING_MS); });
+    const late = new Promise((resolve) => { timer = clock.setTimeout(() => resolve({ mode: 'off', helper: null }), SETTING_MS); });
     const pending = Promise.race([resolveLive(liveAdapter), late]).finally(() => clock.clearTimeout(timer));
     liveSetting = null;
     livePending = pending;
@@ -408,7 +422,7 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
     readLiveSetting();
     if (microphone) {
       const gen = generation;
-      const pending = resolveMicrophone(microphone);
+      const pending = resolveMicrophone(microphone, clock);
       micPending = pending;
       pending.then((m) => { if (gen === generation) mic = m; });
     }

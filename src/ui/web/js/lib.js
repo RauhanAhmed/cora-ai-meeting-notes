@@ -29,7 +29,8 @@ const GITHUB_LINKS = {
 };
 
 async function api(path, options={}) {
-  const response = await fetch(path, {headers:{'Content-Type':'application/json'}, ...options});
+  const response = await fetch(path, {headers:{'Content-Type':'application/json'}, ...options})
+    .catch(() => { throw new Error('Cora’s background service is not answering. Wait a moment and try again; if it goes on, quit Cora and open it again.'); });
   const body = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(body.error || `Request failed (${response.status})`);
   return body;

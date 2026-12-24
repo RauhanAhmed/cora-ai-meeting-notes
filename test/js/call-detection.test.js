@@ -622,3 +622,70 @@ test('a Teams call left while the Recording is paused ends it; stopped by hand, 
   await byHand.clock.advance(120000);
   assert.deepEqual(byHand.stopped, []);
 });
+
+const SLACK_MIC = ['com.tinyspeck.slackmacgap.helper'];
+const ZOOM_MIC = ['us.zoom.xos'];
+const offered = (h) => h.shown.map((s) => s.label || s.body);
+function panelHarness() {
+  const h = harness({ prompt: { show: (c) => h.shown.push(c), hide() {} } });
+  return h;
+}
+
+test('a Call in another app is offered whatever was said to the one before, and the refused one stays refused', async () => {
+  const h = panelHarness();
+  h.cd.onMicApps(SLACK_MIC);
+  h.cd.promptAction('dismiss');
+  h.cd.onMicApps([]);
+  await h.clock.advance(3000);
+  h.cd.onMicApps(ZOOM_MIC);
+  assert.deepEqual(offered(h), ['Slack Huddle', 'Zoom']);
+  h.cd.onMicApps(SLACK_MIC);   // unmuted for a word while in Zoom
+  assert.deepEqual(offered(h), ['Slack Huddle', 'Zoom']);
+  h.cd.onMicApps([]);
+  h.cd.onMicOff();
+  await h.clock.advance(60000);
+  h.cd.onMicApps(SLACK_MIC);   // a new huddle later
+  assert.deepEqual(offered(h), ['Slack Huddle', 'Zoom', 'Slack Huddle']);
+});
+
+test('from a recorded Call straight into one in another app: the first Recording ends and the second Call is offered', async () => {
+  const h = panelHarness();
+  h.stopped.push = (reason) => { h.state.capturing = false; return Array.prototype.push.call(h.stopped, reason); };
+  h.cd.onMicApps(SLACK_MIC);
+  h.cd.onSoundApps(SLACK_MIC);
+  h.cd.promptAction('start');
+  h.state.capturing = true;
+  h.cd.onRecordingStarted();
+  h.cd.onMicApps(ZOOM_MIC);    // Slack only muted: its sound is still open
+  await h.clock.advance(20000);
+  assert.deepEqual([...h.stopped], []);
+  h.cd.onSoundApps(ZOOM_MIC);  // and now left
+  await h.clock.advance(3000);
+  assert.deepEqual([...h.stopped], ['meeting-ended']);
+  assert.deepEqual(offered(h), ['Slack Huddle', 'Zoom']);
+});
+
+test('a Recording started by hand goes on from one call app to the next', async () => {
+  const h = panelHarness();
+  h.state.capturing = true;
+  h.cd.onSoundApps(SLACK_MIC);
+  h.cd.onMicApps(SLACK_MIC);
+  h.cd.onSoundApps(ZOOM_MIC);
+  h.cd.onMicApps(ZOOM_MIC);
+  await h.clock.advance(20000);
+  assert.deepEqual(h.stopped, []);
+});
+
+test('the banner of a Call that is over starts nothing', async () => {
+  const h = harness({ prompt: { show() { throw new Error('panel down'); }, hide() {} } });
+  h.cd.onMicApps(SLACK_MIC);
+  const banner = h.lastNotification();
+  h.cd.onMicApps([]);
+  h.cd.onMicOff();
+  await h.clock.advance(60000);
+  banner.emit('action');
+  assert.deepEqual(h.started, []);
+  h.cd.onMicApps(ZOOM_MIC);
+  h.lastNotification().emit('click');
+  assert.deepEqual(h.started, ['Zoom']);
+});

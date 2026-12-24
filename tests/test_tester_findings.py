@@ -23,6 +23,7 @@ def test_a_strange_speech_reply_is_one_failed_window_not_a_failed_recording(monk
     from pipeline.transcriber import OpenAICompatibleAudio
 
     class Reply:
+        status_code = 200
         def raise_for_status(self): pass
         def json(self):
             if isinstance(reply, Exception):
@@ -38,6 +39,7 @@ def test_a_strange_speech_reply_is_one_failed_window_not_a_failed_recording(monk
 def test_rows_a_crash_left_behind_end_at_the_next_start(tmp_path):
     import db
     db.init_db()
+    db.end_unreadable_recordings(tmp_path)   # rows other tests left
     now = dt.datetime.now(dt.timezone.utc)
     old, new = (now - dt.timedelta(hours=3)).isoformat(), now.isoformat()
     for name, status, at in (("meeting_gone", "recording", old), ("meeting_new", "recording", new), ("meeting_has_file", "paused", old), ("meeting_side", "processing", old)):
