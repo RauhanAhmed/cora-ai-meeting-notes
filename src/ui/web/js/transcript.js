@@ -103,15 +103,26 @@ function drawLiveTranscript(view, label){
   if(view.headShown !== head){ view.head.innerHTML = head; view.headShown = head; }
   for(const key of view.changed) drawLiveLine(view, key);
   view.changed.clear();
-  while(view.rows.size > view.limit){
-    const row = view.list.firstElementChild;
-    view.cut = row.liveAt;
-    view.rows.delete(row.liveKey);
-    row.remove();
-  }
+  while(view.rows.size > view.limit) dropOldest(view);
   view.oldest = view.list.firstElementChild?.liveKey;
   view.earlier.hidden = view.lines.size <= view.rows.size;
   view.empty.hidden = view.lines.size > 0;
+}
+
+function dropOldest(view){
+  const row = view.list.firstElementChild;
+  view.cut = row.liveAt;
+  view.rows.delete(row.liveKey);
+  row.remove();
+  return row;
+}
+
+function liveRow(){
+  const make = (tag, className, ...kids) => { const el = document.createElement(tag); el.className = className; el.append(...kids); return el; };
+  const who = make('span', 'timeline-speaker'), time = make('span', 'timeline-time'), text = make('p', 'timeline-text');
+  const row = make('div', '', make('div', 'timeline-turn-head', who, time), text);
+  row.parts = { who, time, text };
+  return row;
 }
 
 function drawLiveLine(view, key){
@@ -121,15 +132,17 @@ function drawLiveLine(view, key){
   const at = liveAt(l);
   if(!row){
     if(view.cut && !isAfter(at, view.cut)) return;
-    row = document.createElement('div');
+    // A full page reuses its oldest row: new ones all call long are memory that is slow to come back.
+    row = view.rows.size >= view.limit ? dropOldest(view) : liveRow();
     row.liveKey = key;
     view.rows.set(key, row);
   }
   const who = l.track === 'mic' ? 'You' : (l.speaker || 'Them');
   row.className = `timeline-turn live-turn${l.final ? '' : ' live-partial'}`;
   if(window.voiceColor) row.setAttribute('style', `--v:${window.voiceColor(who)}`);
-  row.innerHTML = `<div class="timeline-turn-head"><span class="timeline-speaker">${esc(who)}</span>
-    <span class="timeline-time">${fmtDuration(l.start)}</span></div><p class="timeline-text">${esc(l.text)}</p>`;
+  row.parts.who.textContent = who;
+  row.parts.time.textContent = fmtDuration(l.start);
+  row.parts.text.textContent = l.text;
   row.liveAt = at;   // new lines belong at the end, so look from there
   let next = null, prev = view.list.lastElementChild;
   while(prev && (prev === row || isAfter(prev.liveAt, at))){ if(prev !== row) next = prev; prev = prev.previousElementSibling; }

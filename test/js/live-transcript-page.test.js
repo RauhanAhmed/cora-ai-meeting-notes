@@ -11,6 +11,8 @@ class El {
   constructor() { this.kids = []; this.parentNode = null; this.html = ''; this.hidden = false; }
   set innerHTML(v) { writes += 1; this.html = v; this.kids.forEach((k) => { k.parentNode = null; }); this.kids = []; }
   get innerHTML() { return this.html; }
+  set textContent(v) { if (this.className === 'timeline-text') writes += 1; this.text = v; }
+  get textContent() { return this.text; }
   append(...els) { els.forEach((e) => this.insertBefore(e, null)); }
   insertBefore(el, next) {
     el.remove();
@@ -41,7 +43,7 @@ function page() {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../../src/ui/web/js/transcript.js'), 'utf8'), context);
   vm.runInContext('renderCleanTranscript(selectedRecording())', context);
   const say = (seg, start, text, extra = {}) => caption({ recordingId: 'call', chunkId: 'call', track: 'sys', speaker: 'Asha', seg, start, end: start + 1, text, final: true, ...extra });
-  const shown = () => host.kids[2].kids.map((r) => /timeline-text">(.*?)</.exec(r.html)[1]);
+  const shown = () => host.kids[2].kids.map((r) => r.parts.text.textContent);
   return { host, say, shown, redraw: () => vm.runInContext('renderCleanTranscript(selectedRecording())', context) };
 }
 
@@ -56,6 +58,9 @@ test('each caption draws one line, however long the call is', () => {
   assert.equal(writes, 2, 'nothing new, nothing drawn');
   assert.equal(p.shown().length, 300, 'the latest lines only, or memory grows all call long');
   assert.equal(p.shown().at(-1), 'half a line');
+  p.say(5001, 5001, '<b>as typed</b>', { speaker: 'New' });
+  const last = p.host.kids[2].kids.at(-1);
+  assert.deepEqual([last.parts.who.textContent, last.parts.text.textContent, last.liveKey], ['New', '<b>as typed</b>', 'call:sys:5001'], 'a reused row keeps nothing of the old line');
 });
 
 test('earlier lines come back on request, and late changes to them do not', () => {
