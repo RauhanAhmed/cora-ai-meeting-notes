@@ -281,25 +281,40 @@ pub fn put_away(ns_window: *mut std::ffi::c_void) {
     w.setIgnoresMouseEvents(true);
     w.setAlphaValue(0.0);
 }
-/// Only a real NSPanel can stay out of the way of the app in front, so the window becomes one, and stays
-/// one until it is gone. macOS looks an observer up by the class the window had when it was added: to
-/// change the class with one in place (the web view has some, a click on the bar adds the Touch Bar's)
-/// makes its removal throw, and the window never closes. So the web view, with its observers, is out of
-/// the window meanwhile.
+/// The next window Tauri makes is a panel: only a real NSPanel can stay out of the way of the app in
+/// front. It gets its class the moment it is allocated. macOS looks an observer of a window up by the
+/// class the window had when the observer was added, and it adds its own as soon as the window is set up:
+/// a class changed later makes their removal throw, and the window never closes.
+static NEXT_IS_PANEL: AtomicBool = AtomicBool::new(false);
+static ALLOC: std::sync::OnceLock<Imp> = std::sync::OnceLock::new();
+extern "C-unwind" fn alloc_window(class: *const AnyClass, sel: Sel, zone: *mut std::ffi::c_void) -> Obj {
+    unsafe {
+        let alloc = std::mem::transmute::<Imp, extern "C-unwind" fn(*const AnyClass, Sel, *mut std::ffi::c_void) -> Obj>(ALLOC.get().copied().unwrap());
+        let window = alloc(class, sel, zone);
+        // Tauri's own fields stay valid: they are in the memory just allocated for its class.
+        if !window.is_null() && (*class).name() == c"TaoWindow" && NEXT_IS_PANEL.swap(false, Ordering::SeqCst) {
+            objc2::ffi::object_setClass(window, <Panel as objc2::ClassType>::class());
+        }
+        window
+    }
+}
+pub fn next_window_is_panel() {
+    ALLOC.get_or_init(|| unsafe {
+        let (meta, sel) = (objc2::ffi::object_getClass(class!(NSWindow) as *const AnyClass as *const AnyObject), sel!(allocWithZone:));
+        let was = objc2::ffi::method_getImplementation(objc2::ffi::class_getInstanceMethod(meta, sel)).expect("every class can allocate");
+        let new = std::mem::transmute::<extern "C-unwind" fn(*const AnyClass, Sel, *mut std::ffi::c_void) -> Obj, Imp>(alloc_window);
+        objc2::ffi::class_replaceMethod(meta as *mut AnyClass, sel, new, c"@@:^v".as_ptr());
+        was
+    });
+    NEXT_IS_PANEL.store(true, Ordering::SeqCst);
+}
 pub fn make_panel(ns_window: *mut std::ffi::c_void) {
     unsafe {
-        let plain = &*(ns_window as *const NSWindow);
-        let content = plain.contentView();
-        let focus = plain.firstResponder();
-        plain.setContentView(None);
-        let was = (*(ns_window as Obj)).class().name().to_string_lossy().into_owned();
-        if was.starts_with("NSKVONotifying_") {
-            eprintln!("[Cora] the bar's window is still observed ({was})");
+        if NEXT_IS_PANEL.swap(false, Ordering::SeqCst) {
+            eprintln!("[Cora] the bar's window is not a panel");   // another Tauri: it would take the keyboard, but close
+            return;
         }
-        objc2::ffi::object_setClass(ns_window as Obj, <Panel as objc2::ClassType>::class());
         let w = &*(ns_window as *const NSPanel);
-        w.setContentView(content.as_deref());
-        w.makeFirstResponder(focus.as_deref());
         w.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
         w.setFloatingPanel(true);
         w.setLevel(NSScreenSaverWindowLevel + 1);

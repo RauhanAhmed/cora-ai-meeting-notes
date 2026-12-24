@@ -158,6 +158,7 @@ fn create(a: &Value) -> Result<(), String> {
             .hidden_title(true)
             .traffic_light_position(LogicalPosition::new(l["x"].as_f64().unwrap_or(16.0), l["y"].as_f64().unwrap_or(17.0)))
     };
+    if panel { mac::next_window_is_panel(); }
     let w = b.build().map_err(|e| e.to_string())?;
     LABELS.lock().unwrap().get_or_insert_with(HashMap::new).insert(id, label);
     for c in a["cookies"].as_array().into_iter().flatten() {
