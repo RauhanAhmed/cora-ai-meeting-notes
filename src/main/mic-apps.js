@@ -18,4 +18,7 @@ function callUsingMic(ids) {
   return app ? { label: app.label, source: 'mic', confirmed: true, checked: Boolean(app.checked), waitMs: app.waitMs || 0 } : null;
 }
 
-module.exports = { callUsingMic };
+/** Is the call app of this label among the ids? */
+const isAmong = (label, ids) => CALL_APPS.some((a) => a.label === label && ids.some((id) => a.id.test(id)));
+
+module.exports = { callUsingMic, isAmong };

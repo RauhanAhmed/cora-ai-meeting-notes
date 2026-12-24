@@ -337,3 +337,12 @@ test('the backend adapter sends queue_wait_s with the process request', async ()
   assert.deepEqual(posted, [['/api/process-recording', { id: 'meeting_a', queue_wait_s: 12.5 }],
     ['/api/process-recording', { id: 'meeting_b' }]]);
 });
+
+test('a recording already archived goes straight to processing', async () => {
+  const { queue, archive, api } = setup();
+  queue.enqueue('2026-12-24_a', { archived: true });
+  await flush();
+  assert.deepEqual(archive.calls, []);
+  assert.deepEqual(api.named('processRecording').map((c) => c[1]), ['2026-12-24_a']);
+  assert.equal(queue.status('2026-12-24_a').state, 'done');
+});

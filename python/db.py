@@ -308,6 +308,36 @@ def set_setting(key, value):
         conn.execute("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, json.dumps(value)))
         conn.commit()
 
+# Runs that were cut off: a mark goes in when a Recording is archived for processing or its processing
+# starts, and out when the run ends, well or not. What is left at the next start was cut off by a quit
+# or a crash. The number counts starts, so a run that takes Cora down with it is not repeated for ever.
+_RUN = "unfinished_run:"
+MAX_RUN_STARTS = 3
+
+
+def mark_run(recording_id, started=False):
+    with get_db() as conn:
+        conn.execute("INSERT INTO settings (key, value) VALUES (?, ?) "
+                     "ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + excluded.value",
+                     (_RUN + recording_id, int(started)))
+        conn.commit()
+
+
+def clear_run(recording_id):
+    with get_db() as conn:
+        conn.execute("DELETE FROM settings WHERE key = ?", (_RUN + recording_id,))
+        conn.commit()
+
+
+def unfinished_runs():
+    """Archived Recordings, oldest first, whose processing was cut off before it had a transcript."""
+    with get_db() as conn:
+        return [r["id"] for r in conn.execute(
+            "SELECT r.id FROM settings s JOIN recordings r ON s.key = ? || r.id "
+            "WHERE CAST(s.value AS INTEGER) < ? AND r.folder_path != '' "
+            "AND COALESCE(r.diarization, '') IN ('', '{}', 'null') ORDER BY r.recorded_at", (_RUN, MAX_RUN_STARTS))]
+
+
 def create_pending_recording(recording_id, source_stem, recorded_at, status, archetype=None, meeting_tool=None, continues_recording_id=None):
     """A live placeholder row, created the instant recording starts — before
     any folder/audio file exists. metadata carries source_stem so the
