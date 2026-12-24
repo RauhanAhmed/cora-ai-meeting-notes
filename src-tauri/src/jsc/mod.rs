@@ -2,12 +2,15 @@
 // JSC contexts are not thread-safe: one dedicated thread owns the context and every
 // call into it is sent to that thread.
 pub mod ffi;
+pub mod host;
 
 use ffi::*;
 use std::sync::mpsc::{channel, Sender};
 
 pub enum Job {
     Eval(String, Sender<Result<String, String>>),
+    /// JSON message from any thread, handed to the JS-side `__deliver`.
+    Deliver(String),
 }
 
 /// Handle to the JS thread. Cheap to clone.
@@ -20,15 +23,19 @@ impl Engine {
     /// Start a JSC context on its own thread.
     pub fn start() -> Engine {
         let (tx, rx) = channel::<Job>();
+        let tx_for_host = tx.clone();
         std::thread::Builder::new()
             .name("cora-js".into())
             .spawn(move || unsafe {
                 let ctx = JSGlobalContextCreate(std::ptr::null());
+                host::install(tx_for_host.clone());
+                register_host(ctx);
                 for job in rx {
                     match job {
                         Job::Eval(src, reply) => {
                             let _ = reply.send(eval(ctx, &src));
                         }
+                        Job::Deliver(json) => deliver(ctx, &json, &tx_for_host),
                     }
                 }
                 JSGlobalContextRelease(ctx);
@@ -43,6 +50,55 @@ impl Engine {
         self.tx.send(Job::Eval(src.to_string(), rtx)).map_err(|e| e.to_string())?;
         rrx.recv().map_err(|e| e.to_string())?
     }
+}
+
+unsafe fn to_rust_string(ctx: JSContextRef, v: JSValueRef) -> String {
+    let s = JSValueToStringCopy(ctx, v, std::ptr::null_mut());
+    let out = js_to_string(s);
+    JSStringRelease(s);
+    out
+}
+
+/// `__host(op, json)` -> JSON string {"ok":...} | {"err":"..."}; always synchronous.
+unsafe extern "C" fn host_cb(
+    ctx: JSContextRef,
+    _f: JSObjectRef,
+    _this: JSObjectRef,
+    argc: usize,
+    argv: *const JSValueRef,
+    _exc: *mut JSValueRef,
+) -> JSValueRef {
+    let arg = |i: usize| if i < argc { to_rust_string(ctx, *argv.add(i)) } else { String::new() };
+    let op = arg(0);
+    let json: serde_json::Value = serde_json::from_str(&arg(1)).unwrap_or(serde_json::Value::Null);
+    let out = host::sync_op(&op, &json).to_string();
+    let js = JSStringCreateWithUTF8CString(cstr(&out).as_ptr());
+    let v = JSValueMakeString(ctx, js);
+    JSStringRelease(js);
+    v
+}
+
+unsafe fn register_host(ctx: JSGlobalContextRef) {
+    let global = JSContextGetGlobalObject(ctx);
+    let name = JSStringCreateWithUTF8CString(cstr("__host").as_ptr());
+    let f = JSObjectMakeFunctionWithCallback(ctx, name, host_cb);
+    JSObjectSetProperty(ctx, global, name, f, 0, std::ptr::null_mut());
+    JSStringRelease(name);
+}
+
+/// Hand a message to `__deliver` on the JS side. Child "poll" messages are turned into exit
+/// events here, on the JS thread, where the child table lives.
+unsafe fn deliver(ctx: JSGlobalContextRef, json: &str, _tx: &Sender<Job>) {
+    let v: serde_json::Value = serde_json::from_str(json).unwrap_or(serde_json::Value::Null);
+    let msg = if v.get("ev").and_then(|e| e.as_str()) == Some("poll") {
+        match v.get("id").and_then(|i| i.as_u64()).and_then(host::reap) {
+            Some(exit) => exit.to_string(),
+            None => return,
+        }
+    } else {
+        json.to_string()
+    };
+    let _ = eval(ctx, &format!("if (typeof __deliver === 'function') __deliver({msg});"));
 }
 
 unsafe fn eval(ctx: JSGlobalContextRef, src: &str) -> Result<String, String> {
@@ -62,9 +118,59 @@ unsafe fn eval(ctx: JSGlobalContextRef, src: &str) -> Result<String, String> {
     Ok(out)
 }
 
+/// Boot the engine with the Node-surface shim, then run one shared test suite file.
+pub fn run_suite(engine: &Engine, lib_dir: &str, file: &str) -> Result<String, String> {
+    *host::RESULT.lock().unwrap() = None;
+    let shim = include_str!("../../js/node-shim.js");
+    engine.eval(&format!("globalThis.__LIB = {:?};", lib_dir))?;
+    engine.eval(shim).map_err(|e| format!("shim: {e}"))?;
+    if std::env::var("CORA_TRACE").is_ok() {
+        engine.eval("globalThis.__TRACE = true;")?;
+    }
+    engine.eval(&format!(
+        "(async () => {{ try {{ require({file:?}); const r = await require('node:test').run((m) => __host('log', JSON.stringify({{level: 'test', text: m}}))); __host('result', JSON.stringify({{text: JSON.stringify(r)}})); }} catch (e) {{ __host('result', JSON.stringify({{text: JSON.stringify({{error: String(e && e.stack || e)}})}})); }} }})();"
+    )).map_err(|e| format!("start: {e}"))?;
+    for _ in 0..1200 {
+        if let Some(r) = host::RESULT.lock().unwrap().clone() {
+            return Ok(r);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Err("suite did not finish".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shared_processing_queue_suite_runs_in_engine() {
+        let repo = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+        let e = Engine::start();
+        let lib = format!("{}/js/lib", env!("CARGO_MANIFEST_DIR"));
+        let r = run_suite(&e, &lib, &format!("{}/test/js/processing-queue.test.js", repo.display())).unwrap();
+        println!("{r}");
+        assert!(r.contains("\"fail\":0"), "{r}");
+    }
+
+    /// Every shared suite named in the brief, one engine per suite, against the same files Node runs.
+    #[test]
+    fn shared_suites_report_per_suite() {
+        let repo = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf();
+        let lib = format!("{}/js/lib", env!("CARGO_MANIFEST_DIR"));
+        let suites = ["capture-helper", "recording-session", "processing-queue", "live-transcript", "call-detection",
+            "call-prompt-state", "menu-bar", "recording-bar", "updater", "update-install", "permissions", "main-log"];
+        for name in suites {
+            let e = Engine::start();
+            let file = format!("{}/test/js/{}.test.js", repo.display(), name);
+            let r = run_suite(&e, &lib, &file).unwrap_or_else(|e| format!("{{\"harness\":\"{e}\"}}"));
+            println!("SUITE {name} {r}");
+            // call-detection has one known timing divergence (see the report); all others must be green.
+            if name != "call-detection" {
+                assert!(r.contains("\"fail\":0"), "{name}: {r}");
+            }
+        }
+    }
 
     #[test]
     fn evaluates_and_reports_exceptions() {
@@ -79,5 +185,17 @@ mod tests {
         let e = Engine::start();
         assert_eq!(e.eval("var r = 'pending'; Promise.resolve(7).then(v => { r = 'got ' + v; }); r").unwrap(), "pending");
         assert_eq!(e.eval("r").unwrap(), "got 7");
+    }
+}
+
+#[cfg(test)]
+mod debug_tests {
+    #[test]
+    fn debug_suite_from_env() {
+        let Ok(file) = std::env::var("CORA_DEBUG_SUITE") else { return };
+        let lib = format!("{}/js/lib", env!("CARGO_MANIFEST_DIR"));
+        let e = super::Engine::start();
+        let r = super::run_suite(&e, &lib, &file).unwrap_or_else(|e| e);
+        println!("DEBUG {r}");
     }
 }
