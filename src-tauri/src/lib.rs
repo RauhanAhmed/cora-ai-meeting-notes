@@ -6,6 +6,7 @@
 //   5. dual-capture start/stop over stdin/SIGINT (src/recording/capture-helper.js)
 mod capture;
 mod floater;
+mod jsc;
 mod server;
 mod tray;
 
