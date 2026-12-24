@@ -80,6 +80,15 @@ test('earlier lines come back on request, and late changes to them do not', () =
   assert.deepEqual([p.shown().length, p.shown()[10], p.host.kids[1].hidden], [1000, 'line 10, corrected', true]);
 });
 
+test('a late line from before the page begins pushes nothing off it', () => {
+  const p = page();
+  for (let i = 0; i < 300; i++) p.say(i, i + 10, `line ${i}`);
+  p.say(900, 2, 'late');
+  assert.deepEqual([p.shown().length, p.shown()[0], p.host.kids[1].hidden], [300, 'line 0', false]);
+  p.host.kids[1].onclick();
+  assert.deepEqual([p.shown()[0], p.shown()[1]], ['late', 'line 0']);
+});
+
 test('lines stay in order of time, yours first, and an echo is taken back', () => {
   const p = page();
   p.say(0, 1, 'first');

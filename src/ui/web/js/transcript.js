@@ -132,6 +132,7 @@ function drawLiveLine(view, key){
   const at = liveAt(l);
   if(!row){
     if(view.cut && !isAfter(at, view.cut)) return;
+    if(view.rows.size >= view.limit && !isAfter(at, view.list.firstElementChild.liveAt)){ view.cut = at; return; }
     // A full page reuses its oldest row: new ones all call long are memory that is slow to come back.
     row = view.rows.size >= view.limit ? dropOldest(view) : liveRow();
     row.liveKey = key;
