@@ -74,3 +74,15 @@ def test_snips_are_in_the_export_the_page_and_mcp(meeting):
     assert line in recording_export.build(name, include_transcript=False)["markdown"]
     assert line in mcp_server.cora_get_enhanced_notes(name)
     assert snips_payload(name)[0]["image_url"] == f"/media-screenshot/{name}/slide_a.png"
+
+
+def test_who_is_speaking_is_not_a_snip(meeting):
+    from types import SimpleNamespace
+
+    from api.routes.capture import post_api_recording_live_entry
+    name, _ = meeting
+    req = SimpleNamespace(send_json=lambda value: value)
+    post_api_recording_live_entry(req, "", {"id": name, "type": "speaker_change", "speaker_id": "Ravi", "at_seconds": 1})
+    post_api_recording_live_entry(req, "", {"id": name, "type": "screenshot", "at_seconds": 2, "text": "Budget", "image_path": "a.png"})
+    assert [s["text"] for s in snips.load(name)] == ["Budget"]
+    assert [(e["type"], e["speaker_id"]) for e in db.get_live_transcript_entries(name)] == [("speaker_change", "Ravi"), ("screenshot", None)]
