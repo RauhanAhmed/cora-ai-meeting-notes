@@ -180,7 +180,9 @@ def test_sharing_needs_a_receiver_url_and_token_in_the_build(port, monkeypatch, 
     assert call(port, "GET", "/api/beta/status")[1]["sharing_enabled"] is False
 
 
-def test_beta_status_counts_unsent_events_and_no_pending_captures_before_any_flush(port):
+def test_beta_status_counts_unsent_events_and_no_pending_captures_before_any_flush(port, monkeypatch):
+    import beta_sender
+    monkeypatch.setattr(beta_sender, "_status", {"last_flush_at": None, "last_error": None})   # not another test's flush
     for _ in range(3):
         call(port, "POST", "/api/events", {"name": "notes_viewed", "payload": {}})
     assert call(port, "GET", "/api/beta/status") == (200, {
