@@ -190,7 +190,7 @@ async function renderSettingsModels(){
     ]);
     const whisperOptions = res.whisper_options || [];
     const whisperRows = whisperOptions.map((o,i) => `<option value="${esc(o.id)}">${esc(o.label)}${o.already_downloaded ? ' · on your Mac' : ''}</option>`).join('');
-    const liquidRows = (res.liquid_options || []).map(o => `<option value="${esc(o.id)}" ${o.id === res.selected_liquid_model ? 'selected' : ''}>${esc(o.label)}${o.already_downloaded ? ' · on your Mac' : ''}</option>`).join('');
+    const liquidRows = (res.liquid_options || []).map(o => `<option value="${esc(o.id)}" ${o.id === res.selected_liquid_model ? 'selected' : ''}>${esc(o.label)}${o.built_in ? ' · built in, no AI' : o.already_downloaded ? ' · on your Mac' : ''}</option>`).join('');
     const currentWhisper = modelStatus?.whisper?.model_id || whisperOptions[0]?.id;
     host.innerHTML = `
       <div class="settings-model-row">
@@ -207,6 +207,7 @@ async function renderSettingsModels(){
         </div>
         <div><div class="model-title">Notes &amp; summaries</div><div class="model-sub">Used for structured notes and multi-format summaries</div></div>
         <select id="settingsLiquidModel" aria-label="Notes and summaries model">${liquidRows}</select>
+        <div id="settingsLiquidModelAction" style="margin-left:8px"></div>
       </div>
       <div class="settings-model-row disabled">
         <div class="settings-model-icon">
@@ -243,8 +244,10 @@ async function renderSettingsModels(){
       catch(error){ toast(error.message, true); }
       updateWhisperAction();
     });
+    const notesAction = () => offerNotesModelDownload(res.liquid_options, $('#settingsLiquidModel'), $('#settingsLiquidModelAction'));
+    notesAction();
     $('#settingsLiquidModel')?.addEventListener('change', async (e) => {
-      try{ await saveSetting('liquid_model', e.target.value); toast('Saved — used on the next summary generated'); }
+      try{ await saveSetting('liquid_model', e.target.value); notesAction(); toast('Saved — used on the next summary generated'); }
       catch(error){ toast(error.message, true); }
     });
   }catch(error){ toast(error.message, true); }

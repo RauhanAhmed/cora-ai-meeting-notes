@@ -10,10 +10,20 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import wave
 
 NICE = 10
+# Little words that tell English written in Hindi letters ("लेट अस रिव्यू द प्लान") from Hindi.
+_ENGLISH = set("द एंड एन्ड ऑफ फॉर टू इज अस वी विद दिस दैट आर वॉज बिफोर ऑन इट यू कैन विल प्लीज आवर बिकॉज".split())
+_HINDI = set("है हैं हूं हूँ हो का की के को में से और पर ने था थी थे नहीं यह ये वह हम मैं आप कर रहा रही रहे भी तो गा गी गे लेकिन".split())
+
+
+def english_in_hindi_letters(text: str) -> bool:
+    """Nemotron can mistake Indian-accented English for Hindi and spell it out in Hindi letters."""
+    words = re.findall(r"[\u0900-\u0963]+", text)
+    return sum(w in _ENGLISH for w in words) >= 2 and sum(w in _HINDI for w in words) * 3 <= sum(w in _ENGLISH for w in words)
 
 
 def main() -> int:
@@ -40,6 +50,10 @@ def main() -> int:
             cut = None
             try:
                 result = session.run(pcm, **vocabulary)
+                if english_in_hindi_letters(result.text) and "en-US" in model.capabilities.languages:
+                    english = session.run(pcm, language="en-US", **vocabulary)
+                    if not re.search(r"[\u0900-\u097f]", english.text):
+                        result = english
             except (transcribe_cpp.OutputTruncated, transcribe_cpp.OutputRepetition) as exc:
                 # The decoder looped or ran on: keep what it had, not lose the whole Recording.
                 result, cut = exc.partial_result, type(exc).__name__

@@ -17,6 +17,7 @@ function updateTimer() {
   const mins = String(Math.floor(elapsed / 60)).padStart(2, '0');
   const secs = String(elapsed % 60).padStart(2, '0');
   document.getElementById('timer').textContent = `${mins}:${secs}`;
+  document.getElementById('liveDot')?.classList.toggle('dim', elapsed % 2 === 1);
 }
 
 // Audio level mapping: -55dBFS to 0dBFS -> 0% to 100%
@@ -26,8 +27,8 @@ function setMeter(el, db) {
     el.style.width = '0%';
     return;
   }
-  const pct = Math.max(0, Math.min(100, ((db + 55) / 55) * 100));
-  el.style.width = `${pct}%`;
+  const width = `${Math.round(Math.max(0, Math.min(100, ((db + 55) / 55) * 100)) / 5) * 5}%`;
+  if (el.style.width !== width) el.style.width = width;   // silence repaints nothing
   el.classList.toggle('quiet', db < -45 && db > -55);
   el.classList.toggle('loud', db > -5);
 }

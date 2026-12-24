@@ -112,6 +112,7 @@ class TextModel:
         self.provider = provider
         self.model = model
         self.local = provider == "local_mlx"
+        self.missing = isinstance(adapter, NoNotesModel)  # no notes model on this Mac: pipeline/quick_notes.py
         self.stats: dict[str, Any] = {"calls": 0, "output_tokens": 0, "finish_reason": None}
 
     def __enter__(self) -> "TextModel":
@@ -149,7 +150,9 @@ def text_model(profile: dict[str, Any], *, connection: Optional[dict[str, Any]] 
     preset = "gemini" if preset in {"vertex", "ai_studio"} else preset
     kind = provider_of(preset)
     settings = dict(connection) if connection is not None else _saved(preset)
-    model = profile.get("model") or settings.get("model") or default_model(preset)
+    chosen = profile.get("model")
+    chosen = None if chosen == "quick" else chosen  # what made earlier quick notes is not a choice of model
+    model = chosen or settings.get("model") or default_model(preset)
     if kind == "openai_compatible":
         settings["base_url"] = resolve_base_url(preset, settings.get("base_url"))
     if not policy.provider_allowed(preset, settings.get("base_url")):
@@ -168,6 +171,9 @@ def _saved(preset: str) -> dict[str, Any]:
 def _adapter(preset: str, model: str, settings: dict[str, Any]) -> Any:
     kind = provider_of(preset)
     if kind == "local_mlx":
+        from .config import notes_model_here
+        if not notes_model_here(model):
+            return NoNotesModel()
         if local_engine.backend() == local_engine.CPU:
             return local_engine.LlamaText(model if local_engine.llm_runs_here(model) else LOCAL_DEFAULT)
         return MlxText(model)
@@ -378,6 +384,25 @@ class GeminiText(_Remote):
             return self._client.models.generate_content(model=self.model, contents=prompt, config=config)
         res = _retrying(call, "gemini")
         return (res.text.strip() if res and res.text else ""), gemini_usage(res)
+
+
+class NotesModelMissing(RuntimeError):
+    def __init__(self) -> None:
+        super().__init__("This needs an AI provider or a notes model: connect or download one in Settings > Transcription & notes.")
+
+
+class NoNotesModel:
+    """Stands in when no notes model was downloaded. Cora never fetches one by itself."""
+    trace_provider = "none"
+
+    def complete(self, prompt: str, *, system: str, max_tokens: int, trace: str) -> tuple[str, dict[str, Any]]:
+        raise NotesModelMissing()
+
+    def fits(self, text: str, reserve: int) -> bool:
+        return True
+
+    def close(self) -> None:
+        pass
 
 
 class MlxText:

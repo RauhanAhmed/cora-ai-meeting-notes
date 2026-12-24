@@ -77,9 +77,8 @@ never a build of their own.
    recorded) and **Accessibility** (live speaker names) when asked. See [SETUP.md](SETUP.md) if a prompt
    doesn't appear.
 
-The first transcription downloads the speech model (Nemotron 3.5, 0.5 GB) and the notes model (Qwen3 4B,
-2.5 GB) from Hugging Face. After that, everything
-runs offline.
+The first transcription downloads the speech model (Nemotron 3.5, 0.5 GB) from Hugging Face, the only model
+Cora fetches by itself. After that, everything runs offline.
 
 ## Where things live
 

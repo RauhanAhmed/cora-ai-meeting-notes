@@ -310,12 +310,13 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         if any(romanize.DEVANAGARI.search(s["text"]) for s in aligned_segments):
             _write_progress(folder, "romanizing", "Converting to Romanized Hinglish...", percent=46)
             # On an Intel CPU the model takes longer over this than over the call; the rules are instant.
-            by_rules = model.local and local_engine.backend() == local_engine.CPU
+            by_rules = model.missing or model.local and local_engine.backend() == local_engine.CPU
             stats = romanize.romanize_segments(aligned_segments, generate=None if by_rules else lambda prompt: model.complete(
                 prompt, system=UNTRUSTED, trace="romanize", template=romanize.INSTRUCTION, max_tokens=2000))
             print(f"[Local Pipeline] Romanization: {stats}", flush=True)
         # 2a-ii. Name remote turns the audio couldn't attribute.
-        _guess_remote_speakers(folder, aligned_segments, ax_participants, title, model)
+        if not model.missing:
+            _guess_remote_speakers(folder, aligned_segments, ax_participants, title, model)
     assigned_speakers = {s["speaker_name"] for s in aligned_segments if s["speaker_name"]}
 
     # 2b. If this recording is linked as a continuation of an earlier one,

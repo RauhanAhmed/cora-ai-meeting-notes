@@ -24,7 +24,10 @@ def test_a_saved_model_for_the_other_chip_is_not_used(intel, monkeypatch, tmp_pa
     monkeypatch.setattr(config, "LOCAL_LLM_MODEL_DEFAULT", local_engine.LLM_DEFAULT["cpu"])
     monkeypatch.setattr(config, "CONFIG_PATH", tmp_path / "none.json")
     assert config.resolve_whisper_model() == local_engine.SPEECH_DEFAULT
+    monkeypatch.setattr(config, "model_ready", lambda model_id: True)  # downloaded earlier
     assert config.resolve_llm_model() == "unsloth/Qwen3-4B-Instruct-2507-GGUF"
+    monkeypatch.setattr(config, "model_ready", lambda model_id: False)
+    assert config.resolve_llm_model() == config.QUICK_NOTES  # never downloaded by itself
 
 
 def test_an_update_does_not_make_anyone_download_a_new_speech_model(silicon, monkeypatch, tmp_path):
@@ -37,7 +40,8 @@ def test_an_update_does_not_make_anyone_download_a_new_speech_model(silicon, mon
     assert config.resolve_whisper_model() == local_engine.SPEECH_DEFAULT
 
 
-def test_compact_speech_models_run_on_both_chips(silicon):
+def test_compact_speech_models_run_on_both_chips(silicon, monkeypatch):
+    monkeypatch.setattr(config, "model_ready", lambda model_id: True)  # downloaded earlier
     assert local_engine.backend() == "mlx"
     assert local_engine.speech_runs_here(local_engine.SPEECH_DEFAULT) and local_engine.speech_runs_here("someone/mlx-whisper")
     assert not local_engine.llm_runs_here("unsloth/Qwen3-4B-Instruct-2507-GGUF")
@@ -63,6 +67,7 @@ def test_words_become_lines_at_pauses_and_sentence_ends():
 
 def test_intel_notes_model(intel, monkeypatch, tmp_path):
     (tmp_path / "Qwen3-4B-Instruct-2507-Q4_K_M.gguf").write_bytes(b"x")
+    monkeypatch.setattr(config, "model_ready", lambda model_id: True)  # downloaded earlier
 
     class Llama:
         def __init__(self, model_path, **kw):
