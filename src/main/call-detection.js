@@ -10,6 +10,8 @@ const { createFollowup } = require('./call-followup');
 const { callUsingMic } = require('./mic-apps');
 const { TICK_BUDGET_MS } = require('../meeting-detector');
 
+const DISMISSED_MS = 20000;   // a dismissed Call that lets go of the microphone this briefly was only muted
+const LEFT_LOOKS = 3;
 const LEFT_CHECK_MS = 5000;   // between two looks at a call app that let go of the microphone
 const LEFT_ASK_MS = 60000;    // then the user is asked, when Cora cannot tell
 
@@ -49,6 +51,7 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
   // What macOS says about the microphone (mic-watch MIC_APPS): the call app using it, null for
   // none, undefined where macOS does not tell (before 14.2).
   let micCall;
+  let dismissed = false;   // the last prompt was answered with Dismiss
   let left = 0;            // bumped to end the checks on a call app that let go of the microphone
   // "The app is running and a microphone is on" is a guess, and not needed where macOS names the app.
   const counts = (call) => !(call.micGated && micCall === null);
@@ -127,6 +130,7 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
     setCallLive(true);
     if (promptState.phase !== 'idle' || isCapturing()) return;
     currentCall = call;
+    dismissed = false;
     const secondsFromMicOn = micOnAt === null ? null : Math.round((clock.now() - micOnAt) / 1000);
     track('call_detected', { app: call.label, trigger: signal, confirmed: Boolean(call.confirmed), seconds_to_prompt: secondsFromMicOn });
     step({ type: 'detected', capturing: false });
@@ -140,6 +144,7 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
       step({ type: 'start' });
       startFromCall();
     } else if (action === 'dismiss') {
+      dismissed = true;
       step({ type: 'dismiss' });
     }
   }
@@ -169,24 +174,35 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
     micCall = callUsingMic(ids);
     if (micCall) {
       left += 1;
-      if (was && was.label === micCall.label) return;
+      if (was && was.label === micCall.label) { micCall = was; return; }
       if (micOnAt === null) micOnAt = clock.now();
-      detected(micCall, 'mic');
+      const call = micCall;
+      if (!call.waitMs) detected(call, 'mic');
+      else clock.setTimeout(() => { if (micCall === call) detected(call, 'mic'); }, call.waitMs);
     } else if (was) {
       if (isCapturing()) appLeft(was);
-      else ended('mic-off');
+      else released();
     }
   }
 
+  // Nothing is being recorded and the microphone is free. A Call the user said no to may only be muted:
+  // it is over once the microphone stays free, or every unmute would bring the prompt back.
+  function released() {
+    if (isPaused()) return;   // muted or over? the poll sees which
+    if (!dismissed) { ended('mic-off'); return; }
+    const id = ++left;
+    clock.setTimeout(() => { if (id === left && !micCall && !isCapturing()) ended('mic-off'); }, DISMISSED_MS);
+  }
+
   // The call app let go of the microphone while recording: the call is over, or the user is muted.
-  // Where Cora can look into the app, two looks without a call end a Recording the prompt started.
+  // Where Cora can look into the app, three looks without a call end a Recording the prompt started.
   // Otherwise the user is asked once, and the Recording goes on.
   async function appLeft(call) {
     const id = ++left;
     const since = clock.now();
     const pause = (ms) => new Promise((resolve) => clock.setTimeout(resolve, ms));
     let gone = 0;
-    while (call.checked && startedFromCall && gone < 2 && clock.now() - since < LEFT_ASK_MS) {
+    while (call.checked && startedFromCall && gone < LEFT_LOOKS && clock.now() - since < LEFT_ASK_MS) {
       await pause(LEFT_CHECK_MS);
       if (id !== left || !isCapturing()) return;
       const result = checked(await detector.check({ budgetMs: TICK_BUDGET_MS }).catch(() => null));
@@ -194,7 +210,7 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
       if (result && result.call && !result.call.micGated) return;   // muted: the poll sees this Call end
       gone = result && result.status === 'empty' ? gone + 1 : 0;
     }
-    if (gone >= 2) { ended('meeting-ended'); return; }
+    if (gone >= LEFT_LOOKS) { ended('meeting-ended'); return; }
     await pause(Math.max(0, LEFT_ASK_MS - (clock.now() - since)));
     if (id !== left || !isCapturing()) return;
     notify({ title: 'Cora is still recording', body: `${call.label} stopped using your microphone a minute ago. If the call is over, stop the recording.` });
@@ -205,6 +221,7 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
   // tab or window stops only a Recording that Cora's prompt started, so a
   // Recording started from the tray or floater outlives a Call it overlaps.
   function ended(reason) {
+    dismissed = false;
     micOnAt = null; // a later Call is not timed from a mic-on that preceded this one
     setCallLive(false);
     step({ type: 'call-ended' });
@@ -216,7 +233,7 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
   }
 
   // With a call app still on another microphone the Call goes on.
-  const onMicOff = () => { if (micCall) return; followup.stop(); micToken += 1; ended('mic-off'); };
+  const onMicOff = () => { if (micCall) return; followup.stop(); micToken += 1; if (isCapturing()) ended('mic-off'); else released(); };
 
   function start() {
     return detector.startWatcher({

@@ -159,7 +159,7 @@ function notesTab(r){
 // Your own notes, inside the Notes tab: open to type in while the meeting is
 // live or once you have written something; otherwise one quiet button.
 function myNotes(r){
-  const own = mt.unsaved?.id === r.id ? mt.unsaved.text : r.notes || '';   // a save that failed is not lost on a redraw
+  const own = unsavedNotes[r.id]?.text ?? (r.notes || '');   // a save that failed is not lost on a redraw
   if(!own && !mt.writing && !PENDING.has(r.analysis_stage)) return '<button type="button" class="btn q sm mynotes-add" data-write-notes>' + glyph('plus') + 'Add your own notes</button>';
   return `<section class="mynotes" aria-label="Your notes"><div class="mynotes-h"><span>Your notes</span><span class="muted" id="notepadStatus" aria-live="polite"></span></div>
     <label class="sr-only" for="notepadText">Your notes</label><textarea id="notepadText" rows="${Math.min(14, Math.max(3, own.split('\n').length + 1))}" placeholder="Type here during the call or after. Cora never overwrites these.">${esc(own)}</textarea></section>`;
@@ -576,28 +576,28 @@ document.addEventListener('focusout', async event => {
   }
 });
 
-let notepadTimer = null;
+const unsavedNotes = {};   // by meeting: what the server does not have yet, and the timer that sends it
 addEventListener('input', event => {
   if(shell.page !== 'meeting' || !mt.record) return;
   const t = event.target;
   if(t.id === 'notepadText'){
     $('#notepadStatus').textContent = 'Saving…';
-    clearTimeout(notepadTimer);
     const id = mt.record.id, text = t.value, phase = PENDING.has(mt.record.analysis_stage) ? 'during' : 'after';
-    mt.unsaved = { id, text };
+    clearTimeout(unsavedNotes[id]?.timer);
+    const mine = unsavedNotes[id] = { text };
     const save = async () => {
       try{
         await api('/api/recording/notes', { method: 'POST', body: JSON.stringify({ id, text }) });
-        if(mt.unsaved?.id === id && mt.unsaved.text === text) mt.unsaved = null;
+        if(unsavedNotes[id] === mine) delete unsavedNotes[id];
         if(mt.id === id){ mt.record.notes = text; if($('#notepadStatus')) $('#notepadStatus').textContent = 'Saved'; }
         track('manual_notes_written', { recording_id: id, chars: text.length, phase });
         if(phase === 'after' && mt.notesBaseline) track('notes_edited', { recording_id: id, edit_ratio: editRatio(mt.notesBaseline, text) });
       }catch(error){
         if(mt.id === id && $('#notepadStatus')) $('#notepadStatus').textContent = 'Not saved yet, trying again…';
-        if(mt.unsaved?.id === id && mt.unsaved.text === text) notepadTimer = setTimeout(save, 5000);
+        if(unsavedNotes[id] === mine) mine.timer = setTimeout(save, 5000);
       }
     };
-    notepadTimer = setTimeout(save, 1200);
+    mine.timer = setTimeout(save, 1200);
     return;
   }
   const rename = t.closest?.('[data-participant-rename]');

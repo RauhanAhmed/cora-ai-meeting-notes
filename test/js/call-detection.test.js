@@ -419,10 +419,11 @@ test('Slack using the microphone is a Call at once, though its windows show noth
   assert.equal(h.log.find((l) => l.name === 'call_detected').payload.trigger, 'mic');
 });
 
-test('other call apps are named too; dictation and Granola are not calls', () => {
+test('other call apps are named too; dictation and Granola are not calls', async () => {
   for (const [id, label] of [['us.zoom.xos', 'Zoom'], ['com.microsoft.teams2.helper', 'Microsoft Teams'], ['com.cisco.webexmeetingsapp', 'Webex'], ['net.whatsapp.WhatsApp', 'WhatsApp'], ['com.apple.avconferenced', 'FaceTime']]) {
     const h = harness({ check: nothing });
     h.cd.onMicApps([id]);
+    await h.clock.advance(15000);
     assert.match(h.shown[0].body, new RegExp(`^${label} `));
   }
   const h = harness({ check: nothing });
@@ -450,6 +451,39 @@ test('the call app letting go of the microphone hides an unanswered prompt', () 
   assert.equal(h.shown.length, 2);
 });
 
+test('a voice message in WhatsApp is no Call', async () => {
+  const h = harness({ check: nothing });
+  h.cd.onMicApps(['net.whatsapp.WhatsApp']);
+  await h.clock.advance(8000);
+  h.cd.onMicApps([]);
+  await h.clock.advance(20000);
+  assert.equal(h.shown.length, 0);
+});
+
+test('muting and unmuting a Call the user said no to does not ask again; the next Call does', async () => {
+  const h = harness({ check: nothing, prompt: { show() {}, hide() {} } });
+  h.cd.onMicApps(SLACK);
+  h.cd.promptAction('dismiss');
+  h.cd.onMicApps([]); h.cd.onMicOff();
+  await h.clock.advance(5000);
+  h.cd.onMicApps(SLACK);
+  await h.clock.advance(60000);
+  assert.equal(h.log.filter((l) => l.name === 'call_detected').length, 1);
+  h.cd.onMicApps([]);
+  await h.clock.advance(20000);
+  h.cd.onMicApps(SLACK);
+  assert.equal(h.log.filter((l) => l.name === 'call_detected').length, 2);
+});
+
+test('muting while the Recording is paused does not end it', () => {
+  const h = harness({ check: nothing });
+  h.cd.onMicApps(SLACK);
+  h.lastNotification().emit('action');
+  h.state.paused = true;
+  h.cd.onMicApps([]); h.cd.onMicOff();
+  assert.deepEqual(h.stopped, []);
+});
+
 function recordingFromPrompt(check) {
   const h = harness({ check });
   h.cd.onMicApps(SLACK);
@@ -462,6 +496,7 @@ function recordingFromPrompt(check) {
 
 test('a huddle that is over stops the Recording the prompt started', async () => {
   const h = recordingFromPrompt(nothing);
+  await h.clock.advance(5000);
   await h.clock.advance(5000);
   assert.deepEqual(h.stopped, []);
   await h.clock.advance(5000);
