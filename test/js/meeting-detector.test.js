@@ -300,6 +300,25 @@ test('the watcher fires detected once when a Call appears and ended when it goes
   assert.deepEqual(events, [['detected', 'Google Meet', true], ['ended']]);
 });
 
+test('while a Recording runs only every third poll asks the call apps', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  let checks = 0;
+  let recording = false;
+  const detector = createDetector({ run: async () => { checks += 1; return scriptOutput({}); } });
+  const stop = detector.startWatcher({ intervalMs: 1000, relaxed: () => recording });
+  await flush();
+  const poll = async (times) => { for (let i = 0; i < times; i++) { t.mock.timers.tick(1000); await flush(); } };
+  await poll(2);
+  assert.equal(checks, 3);
+  recording = true;
+  await poll(6);
+  assert.equal(checks, 5);
+  recording = false;
+  await poll(2);
+  assert.equal(checks, 7);
+  stop();
+});
+
 test('a failed poll while in a Call is not the Call ending; the next poll with no Call is', async (t) => {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const meetLive = scriptOutput({ urls: [MEET_ROOM_NEW], snapshots: [{ url: MEET_ROOM_NEW, live: true, label: 'Google Meet' }] });

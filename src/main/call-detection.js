@@ -166,6 +166,7 @@ function createCallDetection({ detector, notify, startRecording, stopRecording, 
 
   function start() {
     return detector.startWatcher({
+      relaxed: isCapturing,
       onDetected: (call) => detected(call, 'poll'),
       onEnded: () => ended('meeting-ended'),
       onUnanswered: (browsers) => fallback('js_events_off', browsers),

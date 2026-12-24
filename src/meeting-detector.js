@@ -571,10 +571,13 @@ function createDetector({ run = osascript, probe = null, probeBin = null, probeT
    * count), onUnanswered(browsers) at most once per watcher, onFallback({reason,
    * apps}) on every tick that fell back (the caller dedupes). A tick has a
    * tickBudgetMs budget; a tick still running when the next is due is skipped.
+   * While relaxed() (a Recording runs, and the mic going off ends it) two ticks
+   * in three are skipped: each check makes the call app itself work.
    * The mic-on signal is the fast path; this poll is the backstop for when the
    * mic watcher cannot start. Returns stop().
    */
-  function startWatcher({ onDetected = () => {}, onEnded = () => {}, onUnanswered = () => {}, onFallback = () => {}, intervalMs = 20000, tickBudgetMs = TICK_BUDGET_MS } = {}) {
+  function startWatcher({ onDetected = () => {}, onEnded = () => {}, onUnanswered = () => {}, onFallback = () => {}, intervalMs = 20000, tickBudgetMs = TICK_BUDGET_MS, relaxed = () => false } = {}) {
+    let ticks = 0;
     let inCall = false;
     let stopped = false;
     let running = false;
@@ -590,6 +593,8 @@ function createDetector({ run = osascript, probe = null, probeBin = null, probeT
 
     async function tick() {
       if (stopped || running) return;
+      ticks += 1;
+      if (relaxed() && ticks % 3) return;
       running = true;
       try {
         const result = await check({ budgetMs: tickBudgetMs });

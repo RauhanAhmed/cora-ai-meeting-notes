@@ -263,7 +263,9 @@ struct TileNode: Codable {
     var classes: [String] = []
     var domId: String = ""
     var children: [TileNode] = []
+    var element: AXUIElement? = nil   // where it was read from; not part of a saved tree
 
+    enum CodingKeys: String, CodingKey { case role, label, value, classes, domId, children }
     init() {}
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -411,6 +413,7 @@ struct TreeCopier {
         var node = TileNode()
         guard depth <= 60, nodesLeft > 0, Date() < deadline else { truncated = true; return node }
         nodesLeft -= 1
+        node.element = element
         var ref: CFArray?
         guard AXUIElementCopyMultipleAttributeValues(element, Self.attributes as CFArray, AXCopyMultipleAttributeOptions(), &ref) == .success,
               let v = ref as? [AnyObject], v.count == Self.attributes.count else { return node }
@@ -424,6 +427,42 @@ struct TreeCopier {
         return node
     }
 }
+
+/// The smallest part of a window that says all the window says about people. When a busy
+/// Mac answers slowly, reading only this keeps the names coming.
+func tilesPart(_ tree: TileNode, labels: LabelTrust) -> TileNode {
+    let all = readTiles(tree, labels: labels)
+    var part = tree
+    while let child = part.children.first(where: {
+        let r = readTiles($0, labels: labels)
+        return r.people == all.people && r.speaking == all.speaking && r.selfSpeaking == all.selfSpeaking
+    }) { part = child }
+    return part
+}
+
+/// Which app holds the call, so the others are left alone while it goes on, and which part of
+/// its window shows the people.
+struct CallPlace {
+    static let keep = 30.0, slowWalk = 0.5, wholeWindowEvery = 5.0
+    var pid: pid_t? = nil
+    var seenAt = -999.0
+    var part: AXUIElement? = nil
+    var wholeAt = -999.0
+    var labels = LabelTrust.all
+
+    func isCall(_ candidate: pid_t, at now: Double) -> Bool { pid == candidate && now - seenAt < Self.keep }
+    /// Only speech makes an app the call: a page that merely lists names must not hide the real one.
+    mutating func saw(_ app: pid_t, _ tiles: TileReading, at now: Double) {
+        guard !tiles.speaking.isEmpty || tiles.selfSpeaking else { return }
+        if pid != app { part = nil; wholeAt = -999 }
+        (pid, seenAt) = (app, now)
+    }
+    /// Only the people's part of the window, while reading all of it takes too long.
+    func partToRead(_ candidate: pid_t, at now: Double) -> AXUIElement? {
+        isCall(candidate, at: now) && now - wholeAt < Self.wholeWindowEvery ? part : nil
+    }
+}
+var callPlace = CallPlace()
 
 var knownParticipants: Set<String> = []
 var participantsFile: URL? = nil
@@ -832,46 +871,35 @@ func isZoomMeetingWindowTitle(_ title: String) -> Bool {
     return t == "zoom meeting" || t == "zoom webinar"
 }
 
-func hasLeaveHuddleControl(_ element: AXUIElement, depth: Int = 0) -> Bool {
-    if depth > 28 || probeDeadlinePassed() { return false }
-    for attr in [kAXTitleAttribute, kAXDescriptionAttribute] {
-        var value: AnyObject?
-        AXUIElementCopyAttributeValue(element, attr as CFString, &value)
-        if let text = value as? String {
-            let lower = text.lowercased()
-            if lower.contains("leave huddle") || lower.contains("leave the huddle") || lower.contains("end huddle") { return true }
+/// A huddle is a part named for one that holds a "leave huddle" control. Every element is
+/// asked once, in one question, and what lies inside a button or a text is not asked at all.
+struct HuddleSearch<Node> {
+    let read: (Node) -> (role: String, labels: [String], children: [Node])?
+    var outOfTime: () -> Bool = { false }
+    static var parts: Set<String> { ["AXGroup", "AXWindow", "AXDialog", "AXWebArea"] }
+    static var leaves: Set<String> { ["AXButton", "AXStaticText", "AXImage", "AXLink", "AXCheckBox", "AXTextField", "AXTextArea"] }
+
+    func found(in node: Node, inside: Bool = false, depth: Int = 0) -> Bool {
+        if depth > 56 || outOfTime() { return false }
+        guard let (role, raw, children) = read(node) else { return false }
+        let labels = raw.map { $0.lowercased() }
+        let named = inside || Self.parts.contains(role) && labels.contains {
+            $0.contains("huddle") && !$0.contains("start a huddle") && !$0.contains("start huddle") && !$0.contains("huddle history")
         }
+        if named, labels.contains(where: { $0.contains("leave huddle") || $0.contains("leave the huddle") || $0.contains("end huddle") }) { return true }
+        if Self.leaves.contains(role) { return false }
+        return children.contains { found(in: $0, inside: named, depth: depth + 1) }
     }
-    var value: AnyObject?
-    AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &value)
-    return (value as? [AXUIElement] ?? []).contains { hasLeaveHuddleControl($0, depth: depth + 1) }
 }
 
-func findSlackHuddleRoot(_ element: AXUIElement, depth: Int = 0) -> AXUIElement? {
-    if depth > 28 || probeDeadlinePassed() { return nil }
-    var labels: [String] = []
-    for attr in [kAXTitleAttribute, kAXDescriptionAttribute] {
-        var value: AnyObject?
-        if AXUIElementCopyAttributeValue(element, attr as CFString, &value) == .success, let text = value as? String {
-            labels.append(text.lowercased())
-        }
-    }
-    var roleValue: AnyObject?
-    AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleValue)
-    let role = roleValue as? String ?? ""
-    if ["AXGroup", "AXWindow", "AXDialog", "AXWebArea"].contains(role),
-       labels.contains(where: { $0.contains("huddle") && !$0.contains("start a huddle") && !$0.contains("start huddle") && !$0.contains("huddle history") }), hasLeaveHuddleControl(element) {
-        return element
-    }
-    var childrenValue: AnyObject?
-    if AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &childrenValue) == .success,
-       let children = childrenValue as? [AXUIElement] {
-        for child in children {
-            if let root = findSlackHuddleRoot(child, depth: depth + 1) { return root }
-        }
-    }
-    return nil
-}
+let huddleQuestion = [kAXRoleAttribute, kAXTitleAttribute, kAXDescriptionAttribute, kAXChildrenAttribute] as CFArray
+let slackHuddleSearch = HuddleSearch<AXUIElement>(read: { element in
+    var ref: CFArray?
+    let result = AXUIElementCopyMultipleAttributeValues(element, huddleQuestion, AXCopyMultipleAttributeOptions(), &ref)
+    if result == .cannotComplete { probeTimedOut = true }
+    guard result == .success, let v = ref as? [AnyObject], v.count == 4 else { return nil }
+    return (v[0] as? String ?? "", [v[1], v[2]].compactMap { $0 as? String }, v[3] as? [AXUIElement] ?? [])
+}, outOfTime: probeDeadlinePassed)
 
 let browserApps = ["Brave Browser", "Google Chrome", "Arc", "Safari", "Microsoft Edge", "Firefox"]
 let callApps = ["zoom.us", "Microsoft Teams", "Slack", "Webex"]
@@ -891,12 +919,15 @@ func mayHoldCall(app: String, title: String) -> Bool {
 var ownNameSeen: String? = nil
 
 func scanMeetingApps() {
-    let running = NSWorkspace.shared.runningApplications.filter {
+    let now = elapsedSeconds()
+    var running = NSWorkspace.shared.runningApplications.filter {
         guard let name = $0.localizedName else { return false }
         return (browserApps + callApps).contains { name.caseInsensitiveCompare($0) == .orderedSame }
     }
+    if let call = running.firstIndex(where: { callPlace.isCall($0.processIdentifier, at: now) }) {
+        running = [running[call]]   // walking the others would slow them, and this Mac, for nothing
+    }
 
-    let now = elapsedSeconds()
     let dumpingThisPass = debugDump && (now - lastDumpAt >= 5.0)
     if dumpingThisPass {
         lastDumpAt = now
@@ -921,6 +952,20 @@ func scanMeetingApps() {
         }
         var largestTree = 0
 
+        if let part = callPlace.partToRead(app.processIdentifier, at: now) {
+            AXUIElementSetMessagingTimeout(part, 0.5)
+            var copier = TreeCopier(deadline: Date().addingTimeInterval(1.5))
+            let tiles = readTiles(copier.copy(part), labels: callPlace.labels)
+            if !copier.truncated, !tiles.people.isEmpty {
+                for (name, isSelf) in tiles.people { found.add(name, isSelf: isSelf, speaking: tiles.speaking.contains(name)) }
+                found.selfSpeaking = found.selfSpeaking || tiles.selfSpeaking
+                callPlace.saw(app.processIdentifier, found, at: now)
+                (reading, sampledAt, source) = (found, readingFrom, isBrowser ? "Browser meeting" : appName)
+                break
+            }
+            callPlace.part = nil   // the window changed: read it whole again
+        }
+
         var windowsVal: AnyObject?
         let windowsResult = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsVal)
         if dumpingThisPass && windowsResult != .success {
@@ -935,13 +980,20 @@ func scanMeetingApps() {
                 continue
             }
             var copier = TreeCopier(deadline: Date().addingTimeInterval(1.5))
+            let walkFrom = Date()
             let tree = copier.copy(win)
+            let slow = Date().timeIntervalSince(walkFrom) > CallPlace.slowWalk
             largestTree = max(largestTree, 8000 - copier.nodesLeft)
             let tiles = readTiles(tree, labels: labelTrust(app: appName, title: title))
             if dumpingThisPass {
                 print("[AX-DUMP] \(appName): \(8000 - copier.nodesLeft) nodes\(copier.truncated ? " (cut short)" : ""), \(tiles.people.count) people, \(tiles.speaking.count) speaking")
             }
             guard !tiles.people.isEmpty || tiles.selfSpeaking else { continue }
+            callPlace.saw(app.processIdentifier, tiles, at: now)
+            if slow, !tiles.people.isEmpty {
+                callPlace.labels = labelTrust(app: appName, title: title)
+                (callPlace.part, callPlace.wholeAt) = (tilesPart(tree, labels: callPlace.labels).element, elapsedSeconds())
+            } else { callPlace.part = nil }
             if dumpingThisPass { dumpTree(tree, labels: appName == "zoom.us") }
             if let cleanTitle = extractMeetingTitle(from: title, appName: appName) { emitMeetingTitleOnce(cleanTitle) }
             for (name, isSelf) in tiles.people { found.add(name, isSelf: isSelf, speaking: tiles.speaking.contains(name)) }
@@ -950,6 +1002,7 @@ func scanMeetingApps() {
         treeWaker.saw(app.processIdentifier, largestTree: largestTree)
         // One call at a time: the first app that shows people is the call.
         if !found.people.isEmpty || found.selfSpeaking {
+            callPlace.saw(app.processIdentifier, found, at: now)
             reading = found
             sampledAt = readingFrom
             source = isBrowser ? "Browser meeting" : appName
@@ -989,21 +1042,27 @@ func runProbe() -> Never {
         let isSlack = name.localizedCaseInsensitiveCompare("Slack") == .orderedSame
         if !isZoom && !isSlack { continue }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(axApp, 1)   // the default is 6 s, far past the deadline
         var windowsVal: AnyObject?
         let result = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsVal)
         if result == .apiDisabled { untrusted = true; continue }
+        if result == .cannotComplete { probeTimedOut = true; continue }   // no answer is not "no call"
         guard result == .success, let windows = windowsVal as? [AXUIElement] else { continue }
-        for win in windows {
+        let titled = windows.map { win -> (AXUIElement, String) in
             var titleVal: AnyObject?
             AXUIElementCopyAttributeValue(win, kAXTitleAttribute as CFString, &titleVal)
-            let title = (titleVal as? String) ?? ""
-            if isZoom && isZoomMeetingWindowTitle(title) { zoomMeeting = true }
-            if isSlack && findSlackHuddleRoot(win) != nil { slackHuddle = true }
+            return (win, (titleVal as? String) ?? "")
+        }
+        if isZoom, titled.contains(where: { isZoomMeetingWindowTitle($0.1) }) { zoomMeeting = true }
+        // The huddle's own window first: it is small, and its title says what it is.
+        if isSlack {
+            let ordered = titled.filter { $0.1.lowercased().contains("huddle") } + titled.filter { !$0.1.lowercased().contains("huddle") }
+            slackHuddle = ordered.contains { slackHuddleSearch.found(in: $0.0) }
         }
     }
     let elapsedMs = Int(Date().timeIntervalSince(started) * 1000)
     FileHandle.standardError.write(Data("[probe] elapsed \(elapsedMs)ms\(probeTimedOut ? " (deadline hit)" : "")\n".utf8))
-    if probeTimedOut { exit(2) }
+    if probeTimedOut && !zoomMeeting && !slackHuddle { exit(2) }   // a call that was found counts, whatever was left unread
     if untrusted {
         print("{\"ax\":\"untrusted\",\"zoomMeeting\":false,\"slackHuddle\":false}")
     } else {
@@ -1072,6 +1131,32 @@ if CommandLine.arguments.contains("--self-test") {
     precondition(asks == [0, 10])                                     // quiet long enough to switch on
     waker.saw(7, largestTree: 700)
     precondition(!waker.shouldAsk(7, at: 60) && waker.shouldAsk(8, at: 60))
+    func n(_ role: String, _ label: String = "", _ children: [TileNode] = []) -> TileNode {
+        var node = TileNode(); node.role = role; node.label = label; node.children = children; return node
+    }
+    var asked = 0
+    func huddle(_ tree: TileNode) -> Bool {
+        asked = 0
+        return HuddleSearch<TileNode>(read: { asked += 1; return ($0.role, [$0.label], $0.children) }).found(in: tree)
+    }
+    let leave = n("AXButton", "Leave huddle", [n("AXStaticText", "Leave")])
+    let chat = n("AXList", "", (0..<200).map { _ in n("AXGroup", "", [n("AXButton", "React", [n("AXImage"), n("AXStaticText")])]) })
+    precondition(huddle(n("AXWindow", "general - Slack", [chat, n("AXGroup", "Huddle in general", [n("AXGroup", "", [leave])])])))
+    precondition(huddle(n("AXWindow", "Huddle with Asha", [n("AXWebArea", "", [leave])])))
+    precondition(!huddle(n("AXWindow", "general - Slack", [chat, n("AXGroup", "Start a huddle", [n("AXButton", "Start huddle")])])))
+    precondition(asked == 404)                                        // 804 elements: nothing inside a button is asked
+    precondition(!huddle(n("AXWindow", "general - Slack", [n("AXGroup", "Huddle notes", [n("AXStaticText", "It ended")])])))
+    precondition(!huddle(n("AXWindow", "general - Slack", [leave])))  // a stray control in no huddle
+    var place = CallPlace()
+    precondition(!place.isCall(7, at: 1))
+    var tiles = TileReading()
+    tiles.add("Asha", isSelf: false, speaking: false)
+    place.saw(7, tiles, at: 1)
+    precondition(!place.isCall(7, at: 2))                             // names alone do not make a call
+    tiles.add("Asha", isSelf: false, speaking: true)
+    place.saw(7, tiles, at: 1)
+    precondition(place.isCall(7, at: 30) && !place.isCall(8, at: 30) && !place.isCall(7, at: 32))
+    precondition(place.partToRead(7, at: 2) == nil)
     print("Speaker watcher parser checks passed")
     exit(0)
 }
@@ -1115,8 +1200,14 @@ DispatchQueue.global(qos: .utility).async {
     }
 }
 
+var restUntil = Date.distantPast
 let timer = Timer.scheduledTimer(withTimeInterval: SpeakerTracker.scanInterval, repeats: true) { _ in
+    guard Date() >= restUntil else { return }
+    let from = Date()
     scanMeetingApps()
+    // A slow scan means the call app is struggling: leave it as long to itself, up to half a second.
+    let took = Date().timeIntervalSince(from)
+    if took > SpeakerTracker.scanInterval / 2 { restUntil = Date().addingTimeInterval(min(took, 0.5)) }
 }
 RunLoop.current.add(timer, forMode: .default)
 // If Cora itself is gone (a crash), finish as after a normal stop: never go on with no app on screen.
