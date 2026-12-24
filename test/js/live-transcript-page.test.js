@@ -1,0 +1,72 @@
+// The transcript page while recording (src/ui/web/js/transcript.js): a caption
+// costs the same after three hours as after three minutes.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+
+let writes = 0;
+class El {
+  constructor() { this.kids = []; this.parentNode = null; this.html = ''; this.hidden = false; }
+  set innerHTML(v) { writes += 1; this.html = v; this.kids.forEach((k) => { k.parentNode = null; }); this.kids = []; }
+  get innerHTML() { return this.html; }
+  append(...els) { els.forEach((e) => this.insertBefore(e, null)); }
+  insertBefore(el, next) {
+    el.remove();
+    const at = next ? this.kids.indexOf(next) : this.kids.length;
+    this.kids.splice(at, 0, el);
+    el.parentNode = this;
+  }
+  remove() { if (this.parentNode) this.parentNode.kids.splice(this.parentNode.kids.indexOf(this), 1); this.parentNode = null; }
+  get lastElementChild() { return this.kids[this.kids.length - 1] || null; }
+  get previousElementSibling() { const k = this.parentNode.kids; return k[k.lastIndexOf(this) - 1] || null; }
+  get nextElementSibling() { const k = this.parentNode.kids; return k[k.lastIndexOf(this) + 1] || null; }
+}
+
+function page() {
+  const host = new El();
+  let caption;
+  const record = { id: 'call', transcript_view: { source: 'live', label: 'Live captions' } };
+  const context = vm.createContext({
+    Map, Set, Promise, console, encodeURIComponent,
+    $: (s) => (s === '#notepadTranscript' ? host : null), $$: () => [],
+    esc: String, fmtDuration: String, PENDING_STAGES: new Set(['recording']),
+    selectedRecording: () => record, api: async () => ({ lines: [], cursor: 0 }),
+    document: { createElement: () => new El(), addEventListener() {} },
+    window: { electronAPI: { onLiveCaption: (fn) => { caption = fn; } } },
+  });
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../src/ui/web/js/transcript.js'), 'utf8'), context);
+  vm.runInContext('renderCleanTranscript(selectedRecording())', context);
+  const say = (seg, start, text, extra = {}) => caption({ recordingId: 'call', chunkId: 'call', track: 'sys', speaker: 'Asha', seg, start, end: start + 1, text, final: true, ...extra });
+  const shown = () => host.kids[1].kids.map((r) => /timeline-text">(.*?)</.exec(r.html)[1]);
+  return { host, say, shown, redraw: () => vm.runInContext('renderCleanTranscript(selectedRecording())', context) };
+}
+
+test('each caption draws one line, however long the call is', () => {
+  const p = page();
+  for (let i = 0; i < 5000; i++) p.say(i, i, `line ${i}`);
+  writes = 0;
+  p.say(5000, 5000, 'half', { final: false });
+  p.say(5000, 5000, 'half a line');
+  assert.equal(writes, 2);
+  p.redraw();
+  assert.equal(writes, 2, 'nothing new, nothing drawn');
+  assert.equal(p.shown().length, 5001);
+  assert.equal(p.shown().at(-1), 'half a line');
+});
+
+test('lines stay in order of time, yours first, and an echo is taken back', () => {
+  const p = page();
+  p.say(0, 1, 'first');
+  p.say(2, 9, 'last');
+  p.say(1, 5, 'middle');
+  p.say(0, 5, 'mine', { track: 'mic' });
+  assert.deepEqual(p.shown(), ['first', 'mine', 'middle', 'last']);
+  p.say(0, 5, '', { track: 'mic', dropped: true });
+  p.say(0, 6, 'first, later');
+  assert.deepEqual(p.shown(), ['middle', 'first, later', 'last']);
+  p.host.innerHTML = '';
+  p.redraw();
+  assert.deepEqual(p.shown(), ['middle', 'first, later', 'last'], 'drawn whole again after something else was shown');
+});

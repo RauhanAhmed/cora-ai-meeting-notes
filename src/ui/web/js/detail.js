@@ -4,6 +4,11 @@
 let liveFeedPollTimer = null;
 let lastPolledParticipantsKey = null;
 let lastPolledKeyPhrasesKey = null;
+let lastPolledFeedKey = null;
+const feedKey = r => JSON.stringify([r?.id, r?.analysis_stage, r?.live_transcript, r?.draft_notes, r?.enhanced_notes ? 1 : 0]);
+// While a call is recorded the captions arrive on their own, and what is left (the timeline,
+// the names) can wait a moment; behind other windows it can wait longer.
+const pollDelay = record => document.hidden ? 15000 : ['recording', 'paused'].includes(record.analysis_stage) ? 5000 : 2000;
 function stopLiveFeedPolling(){
   clearTimeout(liveFeedPollTimer);
   liveFeedPollTimer = null;
@@ -118,6 +123,7 @@ async function renderProcessingStatus(record){
   }
 }
 
+document.addEventListener?.('visibilitychange', () => { if(!document.hidden && liveFeedPollTimer) pollLiveFeedIfRecording(); });
 async function pollLiveFeedIfRecording(){
   stopLiveFeedPolling();
   const record = selectedRecording();
@@ -150,8 +156,12 @@ async function pollLiveFeedIfRecording(){
         loadNotepad();
         return; // loadNotepad() reschedules this poll itself if still pending
       }
-      renderMeetingTimeline(selectedDetail);
-      renderDraftNotes(selectedDetail);
+      const feed = feedKey(selectedDetail);
+      if(feed !== lastPolledFeedKey){
+        lastPolledFeedKey = feed;
+        renderMeetingTimeline(selectedDetail);
+        renderDraftNotes(selectedDetail);
+      }
       renderCleanTranscript(selectedDetail);
       renderProcessingStatus(selectedDetail);
       // Only re-render participants when the roster actually changed —
@@ -178,7 +188,7 @@ async function pollLiveFeedIfRecording(){
       console.warn('Live poll failed:', error.message);
     }
     pollLiveFeedIfRecording();
-  }, 2000);
+  }, pollDelay(record));
 }
 
 // The notepad text as first loaded for the open Recording: notes_edited
@@ -206,6 +216,7 @@ function loadNotepad(){
 
   renderDraftNotes(record);
   renderMeetingTimeline(record);
+  lastPolledFeedKey = feedKey(record);
   lastPolledParticipantsKey = JSON.stringify([record?.participants || [], record?.participant_capture]);
   renderParticipants(record);
   lastPolledKeyPhrasesKey = JSON.stringify(record?.key_phrases || []);

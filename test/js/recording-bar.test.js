@@ -103,6 +103,15 @@ test('captions turned on during a recording start at once, on the same recorder'
   await session.stop('user');
 });
 
+test('captions this Mac is too small for are shown greyed out, with the reason', () => {
+  const menu = (live, live_refused) => recordingBarMenu({ speech: [], live, live_mode: 'off', live_refused }, {});
+  const grey = menu(['off', 'on_device'], 'low_memory').find((m) => /30 languages/.test(m.label));
+  assert.equal(grey.enabled, false);
+  assert.match(grey.label, /16 GB/);
+  assert.match(menu(['off', 'on_device'], 'too_slow').find((m) => /30 languages/.test(m.label)).label, /too heavy/);
+  assert.notEqual(menu(['off', 'on_device_multilingual'], 'model_missing').find((m) => /30 languages/.test(m.label)).enabled, false);
+});
+
 test('captions refused at the start begin once their model is there', async () => {
   const mode = { value: 'on_device_multilingual', blocked: true };
   const { helpers, clock, session } = liveSession(mode);

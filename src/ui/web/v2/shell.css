@@ -80,7 +80,7 @@ a.nav{text-decoration:none}
 .side-rec{margin:0 0 12px;padding:10px;border-radius:10px;background:var(--bg);box-shadow:0 0 0 1px var(--line2);display:flex;flex-direction:column;gap:9px}
 .side-rec .live{display:flex;align-items:center;gap:7px;font-weight:600}
 .side-rec .live .muted{margin-left:auto;font-weight:400;font-variant-numeric:tabular-nums}
-.side-rec .live i{width:8px;height:8px;border-radius:50%;background:var(--rec);animation:pulse 1.6s ease-in-out infinite}
+.side-rec .live i{width:8px;height:8px;border-radius:50%;background:var(--rec);animation:pulse 2s steps(2,jump-none) infinite}
 .side-rec .live i.held{background:var(--amber);animation:none}
 @keyframes pulse{50%{opacity:.35}}
 .folder-row{display:flex;align-items:center}
