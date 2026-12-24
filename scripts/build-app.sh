@@ -188,6 +188,9 @@ if [[ -d "$SITE/llama_cpp/lib" ]]; then
     done
   done
 fi
+# PyTorch and what only it needs (0.6 GB, Apple Silicon): mlx-whisper lists it for one file that converts
+# weights (torch_whisper.py), which nothing loads. The import check below runs without it.
+rm -rf "$SITE"/{torch,torchgen,functorch,sympy,networkx,mpmath} "$SITE"/{torch,sympy,networkx,mpmath}-*.dist-info
 rm -rf "$SITE"/pip "$SITE"/pip-*.dist-info "$RUNTIME/lib/python3.11/ensurepip" \
   "$RUNTIME"/lib/{tcl,tk,itcl,thread}[0-9]* "$RUNTIME"/lib/libtcl* "$RUNTIME"/lib/libtk* "$RUNTIME"/lib/python3.11/lib-dynload/_tkinter*
 FOREIGN="$(find "$RUNTIME" -type f \( -name '*.so' -o -name '*.dylib' -o -name 'python3.11' \) -print0 | while IFS= read -r -d '' f; do

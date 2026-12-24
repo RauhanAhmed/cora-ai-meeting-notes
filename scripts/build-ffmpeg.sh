@@ -19,8 +19,10 @@ esac
 
 VERSION="7.1.1"
 SHA256="733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1"
-SRC_DIR="build/ffmpeg-src"
-OUT="build/$ARCH/ffmpeg"
+BUILD="${CORA_BUILD_DIR:-build}"
+mkdir -p "$BUILD" && BUILD="$(cd "$BUILD" && pwd)"
+SRC_DIR="$BUILD/ffmpeg-src"
+OUT="$BUILD/$ARCH/ffmpeg"
 TARBALL="$SRC_DIR/ffmpeg-$VERSION.tar.xz"
 say() { printf '\033[1m==> %s\033[0m\n' "$*"; }
 
@@ -39,7 +41,7 @@ actual="$(shasum -a 256 "$TARBALL" | awk '{print $1}')"
 
 say "Building ffmpeg $VERSION (a few minutes)"
 work="$SRC_DIR/ffmpeg-$VERSION"
-PREFIX="$PWD/$OUT"
+PREFIX="$OUT"
 rm -rf "$work"
 tar -xJf "$TARBALL" -C "$SRC_DIR"
 (
@@ -65,4 +67,5 @@ for bin in ffmpeg ffprobe; do
     echo "$bin links a non-system library:" >&2; otool -L "$OUT/bin/$bin" >&2; exit 1
   fi
 done
-"$OUT/bin/ffmpeg" -hide_banner -version | head -n1
+# An Intel Mac cannot start the Apple Silicon one.
+if [[ "$(uname -m)" == "$MACH" ]] || arch "-$MACH" /usr/bin/true 2>/dev/null; then "$OUT/bin/ffmpeg" -hide_banner -version | head -n1; fi
