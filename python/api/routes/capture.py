@@ -3,7 +3,6 @@
 live feed. Capture itself is driven only from Electron."""
 from __future__ import annotations
 import datetime as dt
-from pathlib import Path
 
 from api.router import route
 import db
@@ -56,21 +55,10 @@ def post_api_recording_live_entry(req, path: str, body: dict) -> None:
     # "Snap Meeting Slide" screenshot is captured + OCR'd, so it
     # lands inline in the live chat-style feed at the moment it
     # was actually taken — not bolted on after the fact.
-    rec_id = str(body.get("id", ""))
-    if not db.get_recording(rec_id):
-        raise FileNotFoundError(rec_id)
-    db.add_live_transcript_entry(
-        rec_id,
-        entry_type=str(body.get("type", "screenshot")),
-        speaker_id=body.get("speaker_id"),
-        start_seconds=body.get("at_seconds"),
-        end_seconds=body.get("at_seconds"),
-        text=body.get("text"),
-        # Bare filename only — resolved to a servable URL later
-        # via live_transcript_payload(), against whichever of
-        # inbox/ or the archived folder currently has it.
-        image_path=Path(str(body.get("image_path", ""))).name or None,
-    )
+    import snips
+    at = body.get("at_seconds")
+    snips.add(str(body.get("id", "")), at=float(at) if isinstance(at, (int, float)) else None,
+              text=str(body.get("text") or "") or None, image=str(body.get("image_path") or "") or None)
     return req.send_json({"ok": True})
 
 

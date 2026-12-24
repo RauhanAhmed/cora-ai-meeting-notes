@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Snips are part of the notes.** Parts of the screen you capture during a call now show in the meeting's Notes with their time, go into exports and MCP, and their text is given to the summary at the moment you took it. Before, the summary never saw them. A snip taken just before Stop, or while paused, is kept. You can delete one. Pictures never leave your Mac.
+- **Delete a meeting** from its menu: files go to the Trash, and Cora removes everything it stored about it.
+- Click a time in the transcript to hear it.
+- **While no AI provider is connected, Cora chooses this Mac for both transcripts and notes,** in setup, in Settings and when you process a meeting again.
+- Deleting a folder really unfiles its meetings, and Home no longer stays filtered to it. Retry is not offered for a recording with no sound.
 - **The call's sound comes back by itself.** When macOS ends it mid-call (sleep, a screen unplugged), Cora starts it again and says so; before, the rest of the call held only your side.
 - **No microphone, or no permission for one side, no longer means no recording.** Cora records the side it can hear, says what is missing and how to allow it, and lets a microphone plugged in later join.
 - Speaker names stay in step after the Mac slept during a call.

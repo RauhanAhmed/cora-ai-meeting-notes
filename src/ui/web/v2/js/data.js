@@ -6,6 +6,8 @@
 
 const store = { recordings: [], folders: [], stages: {}, suggested: 0, appSurfaces: [], recording: 'idle', loaded: false };
 const PENDING = new Set(['recording', 'processing', 'paused']);
+// Another try cannot find sound that was never recorded.
+const canRetry = r => !['no_audio', 'corrupted_audio'].includes(r.failure?.code);
 const listeners = [];
 function onStoreChange(fn){ listeners.push(fn); }
 function storeChanged(){ listeners.forEach(fn => { try{ fn(store); }catch(error){ console.error(error); } }); }

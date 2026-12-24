@@ -71,7 +71,9 @@ def generate_notes(transcript, slides, segments, *, options, folder=None, user_n
     written to `folder`. `notes_context` passes an already gathered context
     (the eval tool); otherwise it is gathered here when the setting is on."""
     import notes_context as context_module
+    import snips
     from .notes import generate_enhanced_notes
+    transcript, slides = snips.weave(transcript, slides), []
     started = time.monotonic()
     calls = 0
     _last_llm_stats.clear()
@@ -117,12 +119,14 @@ def generate_notes(transcript, slides, segments, *, options, folder=None, user_n
                                '. title: 3–6 words. overview: concise prose. Other fields: Markdown bullet lists; use - None noted. if empty. '
                                'action_items_md: end each bullet with "(Owner: <name>, Due: <date>)", owner "unassigned" when nobody was named, Due only when said. '
                                'timeline_md: chronological topics. key_entities_md: at most 8 names. '
+                               'Lines marked ON SCREEN are text read from parts of the screen the user chose to capture at that moment, so they matter: use their facts, names and figures '
+                               'with what was being said, and leave out menus and other screen clutter. '
                                'Every field must be a string, including key_entities_md. No arrays. Include only stated facts; do not invent owners, deadlines, tasks or questions. Do not add plausible follow-ups. Distinguish proposals from decisions, '
                                'and honor later reversals. Preserve names, numbers and evidence across chunks. Template: ' + guidance)
                 if gathered is not None:
                     instruction = gathered.assemble('all').apply(instruction)
                 # All side inputs are included in coverage, rather than copied into every chunk.
-                content = 'MEETING CONTEXT:\n' + context + '\nTRANSCRIPT:\n' + transcript + '\nUSER NOTES:\n' + user_notes + '\nSLIDE TEXT:\n' + json.dumps(slides, ensure_ascii=False)
+                content = 'MEETING CONTEXT:\n' + context + '\nTRANSCRIPT:\n' + transcript + '\nUSER NOTES:\n' + user_notes
 
                 def fits(text):
                     return model.fits(instruction + '\nMEETING DATA:\n' + text, reserve=2000)
@@ -171,5 +175,5 @@ def privacy_note(cloud_audio, options):
     audio = ('Existing transcript retained; audio was not uploaded by this notes run.' if cloud_audio is None else
              f'Speech audio was sent to {destination} for transcription.' if cloud_audio else 'Audio was transcribed locally on this Mac.')
     notes = ('Notes were generated locally on this Mac.' if options['provider'] == 'local_mlx' else
-             f"Meeting text, user notes, slide text and meeting context were sent to {options['provider']} for notes.")
+             f"Meeting text, user notes, text in your snips and meeting context were sent to {options['provider']} for notes.")
     return audio + ' ' + notes

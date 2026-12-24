@@ -200,8 +200,7 @@ setInterval(updateTimer, 1000);
 // Controls
 document.getElementById('btnSnap')?.addEventListener('click', async () => {
   if (window.electronAPI?.snapScreenshot) {
-    await window.electronAPI.snapScreenshot();
-    showToast('Slide captured');
+    if (await window.electronAPI.snapScreenshot() === 'saved') showToast('Snip added to the notes');
   }
 });
 
