@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Long calls are ready sooner.** Matching lines to people looked your name up again for every line and every speaker mark: over a minute of work for a 35-minute call, now under a second.
 - **Fewer lines with the wrong name.** A short word the speech model times late goes to whoever was just heard, never to a second copy of you under your full name. Your own voice coming back through someone's loudspeaker stays yours. A call's first line starts when it was said, not at 00:00.
 - **Better notes with no AI provider.** Quick notes now open with what was decided, what was turned down, who does what by when, and what is still open. They catch Hindi and Hindi-English promises ("likh dungi", "भेजूंगा"), days said in Hindi, and speech written down without full stops. Still picked from what was said, with no download and nothing leaving the Mac.
 - **Who said what, from the call app's own tiles.** Cora now reads the speaking mark on each participant's tile in Slack huddles, Google Meet, Microsoft Teams and Zoom, in the desktop apps and in the browser (Safari included). Teams meeting windows used to be skipped.

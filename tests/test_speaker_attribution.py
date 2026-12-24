@@ -192,3 +192,12 @@ def test_your_own_voice_coming_back_through_their_loudspeaker_is_still_you():
     assert speakers.attribute_speaker(0, 2.2, tiles, "Participant", "Ravi Nair", True) == ("You", "tiles")
     assert speakers.attribute_speaker(0, 2.2, tiles[1:], "Participant", "Ravi Nair", True) == ("Ravi Nair", "tiles")
     assert not speakers.both_heard(["call"] * 20 + ["me"] * 3, 0, 2.3)
+
+
+def test_your_name_is_looked_up_once_per_tile_mark_not_for_every_line(monkeypatch):
+    asked = []
+    monkeypatch.setattr(speakers, "_self_name", lambda: asked.append(1) or "Me Myself")
+    tiles = [{"speaker_name": "Ravi Nair", "start_sec": i, "end_sec": i + 1.0} for i in range(50)]
+    for line in range(50):
+        assert speakers.attribute_speaker(line, line + 1.0, tiles, "Participant") == ("Ravi Nair", "tiles")
+    assert len(asked) <= 50
