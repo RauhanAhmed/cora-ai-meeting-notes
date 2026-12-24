@@ -229,8 +229,9 @@ pub fn op(op: &str, a: &Value) -> Answer {
         "metrics" => return Ok(mac::metrics()),
         "exit" => {
             // Closing the event loop can be held up by an open menu or dialog.
-            std::thread::spawn(|| { std::thread::sleep(std::time::Duration::from_secs(2)); unsafe { libc::_exit(0) } });
-            app().exit(a["code"].as_i64().unwrap_or(0) as i32);
+            let code = a["code"].as_i64().unwrap_or(0) as i32;
+            std::thread::spawn(move || { std::thread::sleep(std::time::Duration::from_secs(2)); unsafe { libc::_exit(code) } });
+            app().exit(code);
         }
         "relaunch" => {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
@@ -274,7 +275,7 @@ pub fn op(op: &str, a: &Value) -> Answer {
             let native = w.clone();
             on_main(move || {
                 if native.label().starts_with("panel-") {
-                    if let Ok(ns) = native.ns_window() { mac::unmake_panel(ns); }
+                    if let Ok(ns) = native.ns_window() { mac::put_away(ns); }
                 }
                 native.destroy()
             })?.map_err(e)?;
@@ -282,8 +283,8 @@ pub fn op(op: &str, a: &Value) -> Answer {
 
         "menu.popup" => {
             // Not waited for: the main thread stays in the menu until it closes.
-            let (w, m) = (window(a)?, menu(&a["items"])?);
-            app().run_on_main_thread(move || { let _ = w.popup_menu(&m); }).map_err(e)?;
+            let (w, list) = (window(a)?, a["items"].clone());
+            mac::later_on_main(move || if let Ok(m) = menu(&list) { let _ = w.popup_menu(&m); });
         }
         "tray.create" => {
             let icon = PathBuf::from(s("icon"));
@@ -291,8 +292,15 @@ pub fn op(op: &str, a: &Value) -> Answer {
             let image = tauri::image::Image::from_path(if sharp.exists() { sharp } else { icon }).map_err(e)?;
             tauri::tray::TrayIconBuilder::with_id("cora").icon(image).icon_as_template(true).build(app()).map_err(e)?;
         }
-        "tray.tip" => { if let Some(t) = app().tray_by_id("cora") { t.set_tooltip(Some(s("text"))).map_err(e)?; } }
-        "tray.menu" => { if let Some(t) = app().tray_by_id("cora") { t.set_menu(Some(menu(&a["items"])?)).map_err(e)?; } }
+        // Not waited for either: an open menu must not hold up a recording.
+        "tray.tip" => {
+            let text = s("text");
+            app().run_on_main_thread(move || if let Some(t) = app().tray_by_id("cora") { let _ = t.set_tooltip(Some(text)); }).map_err(e)?;
+        }
+        "tray.menu" => {
+            let list = a["items"].clone();
+            app().run_on_main_thread(move || if let (Some(t), Ok(m)) = (app().tray_by_id("cora"), menu(&list)) { let _ = t.set_menu(Some(m)); }).map_err(e)?;
+        }
 
         "notify" => mac::notify(s("id"), s("title"), s("body"), a["action"].as_str().map(String::from)),
         "answer" => {
@@ -301,20 +309,8 @@ pub fn op(op: &str, a: &Value) -> Answer {
                 let _ = tx.send(if a["ok"] == true { Ok(a["value"].clone()) } else { Err(a["value"].as_str().unwrap_or("failed").to_string()) });
             }
         }
-        "cursor" => {
-            let p = app().cursor_position().map_err(e)?;
-            let k = app().primary_monitor().map_err(e)?.map(|m| m.scale_factor()).unwrap_or(1.0);
-            return Ok(json!({ "x": p.x / k, "y": p.y / k }));
-        }
-        "displays" => {
-            let first = app().primary_monitor().map_err(e)?;
-            let mut all = app().available_monitors().map_err(e)?;
-            all.sort_by_key(|m| first.as_ref().is_none_or(|f| f.position() != m.position()));
-            return Ok(all.iter().map(|m| {
-                let (k, p, z) = (m.scale_factor(), m.position(), m.size());
-                json!({ "x": p.x as f64 / k, "y": p.y as f64 / k, "width": z.width as f64 / k, "height": z.height as f64 / k })
-            }).collect());
-        }
+        "cursor" => { let (x, y) = mac::cursor(); return Ok(json!({ "x": x, "y": y })); }
+        "displays" => return Ok(mac::displays().into_iter().map(|(x, y, w, h)| json!({ "x": x, "y": y, "width": w, "height": h })).collect()),
         "dialog.error" => {
             let (title, body) = (s("title"), s("body"));
             on_main(move || mac::alert(&title, &body, &["OK"], None))?;

@@ -6,12 +6,12 @@ use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{Read, Write};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::Sender;
 
 pub struct Proc {
     child: Child,
-    stdin: Option<ChildStdin>,
+    stdin: Option<std::sync::mpsc::Sender<Vec<u8>>>,
 }
 
 pub struct HostState {
@@ -249,8 +249,8 @@ fn child_op(op: &str, a: &Value) -> Value {
                     Ok(d) => d,
                     Err(e) => return err(e),
                 };
-                match p.stdin.as_mut() {
-                    Some(w) => w.write_all(&data).map(|_| ok(Value::Null)).unwrap_or_else(err),
+                match p.stdin.as_ref() {
+                    Some(w) => w.send(data).map(|_| ok(Value::Null)).unwrap_or_else(|_| err("write EPIPE")),
                     None => err("stdin closed"),
                 }
             }
@@ -294,7 +294,14 @@ pub fn spawn_child(a: &Value) -> Value {
         Ok(c) => c,
         Err(e) => return err(e),
     };
-    let stdin = child.stdin.take();
+    // Written on a thread of its own: a helper that stops reading must not stop Cora.
+    let stdin = child.stdin.take().map(|mut w| {
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || for data in rx {
+            if w.write_all(&data).is_err() { break; }
+        });
+        tx
+    });
     let mut out = child.stdout.take();
     let mut errs = child.stderr.take();
     let id = HOST.with(|h| {
@@ -583,6 +590,7 @@ fn plain_request(url: &str, method: &str, headers: &[(String, String)], body: &[
         None => (rest, "/"),
     };
     let mut s = std::net::TcpStream::connect(hostport).map_err(|e| e.to_string())?;
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(600)));   // an answer that never comes
     let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {hostport}\r\nConnection: close\r\nContent-Length: {}\r\n", body.len());
     for (k, v) in headers {
         req.push_str(&format!("{k}: {v}\r\n"));
@@ -619,7 +627,7 @@ fn download_file() -> String {
 fn curl_get(url: &str, headers: &[(String, String)]) -> Result<(u16, String), String> {
     let file = download_file();
     let mut c = Command::new("/usr/bin/curl");
-    c.args(["-sS", "-L", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "30", "-o", &file, "-w", "%{http_code}"]);
+    c.args(["-sS", "-L", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "30", "--speed-limit", "1", "--speed-time", "60", "-o", &file, "-w", "%{http_code}"]);
     for (k, v) in headers {
         c.arg("-H").arg(format!("{k}: {v}"));
     }

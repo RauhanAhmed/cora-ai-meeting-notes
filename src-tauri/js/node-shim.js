@@ -421,8 +421,12 @@
     var cp = new EventEmitter();
     cp.stdout = new Readable(); cp.stderr = new Readable();
     cp.stdin = Object.assign(new EventEmitter(), {
-      write: function (d) { call('child.write', { id: cp._id, b64: toB64(typeof d === 'string' ? Buffer.from(d) : d) }); return true; },
-      end: function () { call('child.end', { id: cp._id }); },
+      destroyed: false,
+      write: function (d) {   // to one that has ended: an 'error' later, as in Node, never a throw
+        try { if (cp.stdin.destroyed) throw new Error('write EPIPE'); call('child.write', { id: cp._id, b64: toB64(typeof d === 'string' ? Buffer.from(d) : d) }); return true; }
+        catch (e) { cp.stdin.destroyed = true; setTimeoutShim(function () { if (cp.stdin.listenerCount('error')) cp.stdin.emit('error', e); }, 0); return false; }
+      },
+      end: function () { if (!cp.stdin.destroyed) { cp.stdin.destroyed = true; try { call('child.end', { id: cp._id }); } catch (e) { /* it has ended */ } } },
     });
     cp.exitCode = null; cp.signalCode = null;
     cp.kill = function (sig) { if (cp._id && cp.exitCode === null && cp.signalCode === null) call('child.kill', { id: cp._id, signal: sig || 'SIGTERM' }); return true; };
@@ -611,6 +615,7 @@
           });
         });
       });
+      req._keepsFile = true;
       req.on('error', reject);
       if (opts.body !== undefined) req.write(typeof opts.body === 'string' ? Buffer.from(opts.body) : opts.body);
       req.end();
@@ -643,8 +648,10 @@
       if (rq) {
         delete pendingReq[msg.id];
         var inc = new IncomingMessage();
-        inc.statusCode = msg.status; inc.headers = msg.headers || {}; inc._file = msg.file;
+        inc.statusCode = msg.status; inc.headers = msg.headers || {};
         var body = bufFromB64(msg.b64 || '');
+        if (msg.file && rq._keepsFile) inc._file = msg.file;
+        else if (msg.file) { body = fs.readFileSync(msg.file); fs.rmSync(msg.file); }
         rq.emit('response', inc);
         inc.emit('data', (inc._enc === 'utf8' || inc._enc === 'utf-8') ? utf8String(body) : body);
         inc.emit('end');
@@ -654,7 +661,7 @@
       if (rq2) { delete pendingReq[msg.id]; rq2.emit('error', new Error(msg.message)); }
     } else if (ev === 'exit') {
       var p = procs[msg.id];
-      if (p) { p.exitCode = msg.code; p.signalCode = msg.signal || null; p.emit('exit', msg.code, p.signalCode); }
+      if (p) { p.exitCode = msg.code; p.signalCode = msg.signal || null; p.stdin.destroyed = true; p.emit('exit', msg.code, p.signalCode); }
     } else if (ev === 'close') {
       var c = procs[msg.id];
       if (c) { delete procs[msg.id]; c.stdout._finish(); c.stderr._finish(); c.emit('close', c.exitCode, c.signalCode); }

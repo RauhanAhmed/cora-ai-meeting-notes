@@ -229,20 +229,77 @@ define_class!(
         fn can_become_main(&self) -> bool { false }
     }
 );
-static WINDOW_CLASS: std::sync::atomic::AtomicPtr<AnyClass> = std::sync::atomic::AtomicPtr::new(std::ptr::null_mut());
-/// Before it closes, a panel becomes the window Tauri made again: Tauri's clean-up belongs to that class.
-pub fn unmake_panel(ns_window: *mut std::ffi::c_void) {
-    let was = WINDOW_CLASS.load(Ordering::SeqCst);
-    if !was.is_null() {
-        unsafe { objc2::ffi::object_setClass(ns_window as Obj, was) };
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGEventCreate(source: *const std::ffi::c_void) -> *const std::ffi::c_void;
+    fn CGEventGetLocation(event: *const std::ffi::c_void) -> NSPoint;
+    fn CGGetActiveDisplayList(max: u32, list: *mut u32, count: *mut u32) -> i32;
+    fn CGDisplayBounds(display: u32) -> NSRect;
+}
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFRunLoopCommonModes: *const std::ffi::c_void;
+    fn CFRelease(what: *const std::ffi::c_void);
+    fn CFRunLoopGetMain() -> *const std::ffi::c_void;
+    fn CFRunLoopWakeUp(run_loop: *const std::ffi::c_void);
+    fn CFRunLoopPerformBlock(run_loop: *const std::ffi::c_void, mode: *const std::ffi::c_void, block: &block2::Block<dyn Fn()>);
+}
+/// The mouse, in points from the top left of the first display. Asked of the window server, so it
+/// does not wait for the main thread, which may be inside a menu.
+pub fn cursor() -> (f64, f64) {
+    unsafe {
+        let event = CGEventCreate(std::ptr::null());
+        if event.is_null() { return (0.0, 0.0); }
+        let at = CGEventGetLocation(event);
+        CFRelease(event);
+        (at.x, at.y)
     }
 }
-/// Only a real NSPanel can stay out of the way of the app in front, so the window becomes one.
+/// x, y, width and height of each display, the first one first.
+pub fn displays() -> Vec<(f64, f64, f64, f64)> {
+    let (mut ids, mut count) = ([0u32; 16], 0u32);
+    unsafe { CGGetActiveDisplayList(16, ids.as_mut_ptr(), &mut count) };
+    ids[..count.min(16) as usize].iter().map(|id| {
+        let r = unsafe { CGDisplayBounds(*id) };
+        (r.origin.x, r.origin.y, r.size.width, r.size.height)
+    }).collect()
+}
+/// Runs `f` on the main thread, outside Tauri's own turn: Tauri handles nothing else during its turn,
+/// and a menu opened in it would hold up everything until it closes.
+pub fn later_on_main(f: impl FnOnce() + Send + 'static) {
+    let f = std::cell::Cell::new(Some(f));
+    let block = block2::RcBlock::new(move || if let Some(f) = f.take() { f() });
+    unsafe {
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, &block);
+        CFRunLoopWakeUp(CFRunLoopGetMain());
+    }
+}
+/// Whatever happens while a panel closes, it must not stay on screen: a bar that is still there but dead
+/// looks like a recording that cannot be stopped.
+pub fn put_away(ns_window: *mut std::ffi::c_void) {
+    let w = unsafe { &*(ns_window as *const NSWindow) };
+    w.setIgnoresMouseEvents(true);
+    w.setAlphaValue(0.0);
+}
+/// Only a real NSPanel can stay out of the way of the app in front, so the window becomes one, and stays
+/// one until it is gone. macOS looks an observer up by the class the window had when it was added: to
+/// change the class with one in place (the web view has some, a click on the bar adds the Touch Bar's)
+/// makes its removal throw, and the window never closes. So the web view, with its observers, is out of
+/// the window meanwhile.
 pub fn make_panel(ns_window: *mut std::ffi::c_void) {
     unsafe {
-        let was = objc2::ffi::object_setClass(ns_window as Obj, <Panel as objc2::ClassType>::class());
-        WINDOW_CLASS.store(was as *mut AnyClass, Ordering::SeqCst);
+        let plain = &*(ns_window as *const NSWindow);
+        let content = plain.contentView();
+        let focus = plain.firstResponder();
+        plain.setContentView(None);
+        let was = (*(ns_window as Obj)).class().name().to_string_lossy().into_owned();
+        if was.starts_with("NSKVONotifying_") {
+            eprintln!("[Cora] the bar's window is still observed ({was})");
+        }
+        objc2::ffi::object_setClass(ns_window as Obj, <Panel as objc2::ClassType>::class());
         let w = &*(ns_window as *const NSPanel);
+        w.setContentView(content.as_deref());
+        w.makeFirstResponder(focus.as_deref());
         w.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
         w.setFloatingPanel(true);
         w.setLevel(NSScreenSaverWindowLevel + 1);
