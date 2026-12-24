@@ -54,7 +54,7 @@ menu bar, the Recording session, processing, MCP server.
 | Folder select | Folder property row | ✅ |
 | Open folder in Finder | ⋯ menu | ✅ |
 | Retranscribe & re-summarize; Re-summarize with LLM (modal with processing controls) | ⋯ › Re-summarize… (side panel with the same js/processing.js controls, "Also retranscribe") | ✅ |
-| Add to this meeting (continue) | ⋯ menu | ✅ |
+| Add to this meeting (continue) | Continue recording button beside Export; ⋯ menu; ⌘K | ✅ |
 | Earlier notes versions | Version property row; read-only view of that version's notes | ⚠️ notes only (classic also swaps the transcript) |
 | Live: timer, Pause, Stop, Snap slide | Live bar on the meeting page | ✅ |
 | Live: audio level meters, Microphone name | — | ❌ |

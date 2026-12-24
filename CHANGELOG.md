@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Snips are part of the notes.** Parts of the screen you capture during a call now show in the meeting's Notes with their time, go into exports and MCP, and their text is given to the summary at the moment you took it. Before, the summary never saw them. A snip taken just before Stop, or while paused, is kept. You can delete one. Pictures never leave your Mac.
+- **Continue recording** is a button on every finished meeting: what you record next is added to its transcript and notes. If the added part cannot be processed, the meeting says so and offers another try.
 - **Delete a meeting** from its menu: files go to the Trash, and Cora removes everything it stored about it. The text is overwritten in the database files too, not only unlisted.
 - Click a time in the transcript to hear it.
 - **A damaged database no longer stops Cora.** It keeps a copy a day on this Mac and puts it back; the damaged file is set aside, never deleted.

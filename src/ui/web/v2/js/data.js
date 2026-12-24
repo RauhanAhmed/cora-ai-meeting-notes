@@ -8,6 +8,9 @@ const store = { recordings: [], folders: [], stages: {}, suggested: 0, appSurfac
 const PENDING = new Set(['recording', 'processing', 'paused']);
 // Another try cannot find sound that was never recorded.
 const canRetry = r => !['no_audio', 'corrupted_audio'].includes(r.failure?.code);
+// More can be recorded for a meeting that has its transcript, while nothing else is being recorded.
+const canContinue = r => !PENDING.has(r.analysis_stage) && !['failed', 'needs_diarization'].includes(r.analysis_stage)
+  && !r.continuation_status && !['recording', 'paused'].includes(store.recording);
 const listeners = [];
 function onStoreChange(fn){ listeners.push(fn); }
 function storeChanged(){ listeners.forEach(fn => { try{ fn(store); }catch(error){ console.error(error); } }); }
@@ -28,8 +31,11 @@ async function refreshMeetings(){
   clearTimeout(pollTimer);
   // A call being recorded changes nothing in the list until it ends, and setRecordingState refreshes then:
   // only processing is worth following closely, and only while someone can see it.
-  const processing = store.recordings.some(r => PENDING.has(r.analysis_stage) && !['recording', 'paused'].includes(r.analysis_stage));
-  if(processing || store.recordings.some(r => PENDING.has(r.analysis_stage) || r.continuation_status)) pollTimer = setTimeout(() => refreshMeetings().catch(() => {}), processing && !document.hidden ? 3000 : 20000);
+  const processing = store.recordings.some(r => r.analysis_stage === 'processing' || r.continuation_status === 'processing');
+  // Just started or stopped: the server is still being told, so the list is behind for a moment.
+  const behind = store.recording === 'recording' ? !liveMeeting() : store.recording !== 'paused' && store.recordings.some(r => r.continuation_status === 'recording');
+  const soon = (processing || behind) && !document.hidden;
+  if(processing || behind || liveMeeting()) pollTimer = setTimeout(() => refreshMeetings().catch(() => {}), behind && soon ? 1000 : soon ? 3000 : 20000);
   storeChanged();
   // A meeting that finished may have brought suggestions.
   const now = store.recordings.filter(r => r.analysis_stage === 'processing').map(r => r.id);
@@ -61,7 +67,8 @@ async function refreshAll(){
 const stageLabel = (stage) => store.stages[stage] || { recording: 'Recording', paused: 'Paused', processing: 'Processing', failed: 'Failed', ready: 'Ready' }[stage] || String(stage || '').replace(/_/g, ' ');
 const meetingById = (id) => store.recordings.find(r => r.id === id) || null;
 const folderName = (id) => store.folders.find(f => f.id === id)?.name || '';
-const liveMeeting = () => store.recordings.find(r => r.analysis_stage === 'recording') || store.recordings.find(r => r.analysis_stage === 'paused') || null;
+const liveMeeting = () => store.recordings.find(r => r.analysis_stage === 'recording') || store.recordings.find(r => r.analysis_stage === 'paused')
+  || store.recordings.find(r => r.continuation_status === 'recording') || null;   // more being recorded for a finished meeting
 
 // ---- Recording session (main process); the floater, Call prompt and menu bar are unchanged ----
 const electron = () => window.electronAPI || null;
@@ -102,7 +109,8 @@ async function controlRecording(verb){
 }
 function elapsedMs(now){
   if(recordingStartedAt) return recordedMs + now - recordingStartedAt;
-  const since = new Date(liveMeeting()?.recorded_at || NaN).getTime();
+  const live = liveMeeting();
+  const since = new Date((live && !live.continuation_status && live.recorded_at) || NaN).getTime();
   return recordedMs || (Number.isNaN(since) ? 0 : Math.max(0, now - since));
 }
 function recordingElapsed(){

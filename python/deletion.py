@@ -33,6 +33,8 @@ def delete_meeting(recording_id: str, trash: Path | None = None) -> None:
     metadata = rec.get("metadata") or {}
     if metadata.get("continuation_status"):
         raise ValueError("Audio is being added to this meeting. Delete it when that has finished.")
+    for addition in db.additions_of([i for i in (recording_id, metadata.get("live_recording_id")) if i]):
+        delete_meeting(addition, trash)   # recorded for this meeting, never merged into it
     folder = (RECORDINGS_DIR / recording_id).resolve()
     if folder.parent != RECORDINGS_DIR.resolve():
         raise ValueError("Invalid recording id")

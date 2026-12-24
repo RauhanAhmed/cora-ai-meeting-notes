@@ -397,7 +397,31 @@ def set_processing_failure(recording_id, failure=None):
             meta.pop("processing_failure", None)
             status = None if row["status"] == "failed" else row["status"]
         conn.execute("UPDATE recordings SET metadata = ?, status = ? WHERE id = ?", (json.dumps(meta), status, recording_id))
+        if failure and meta.get("continues_recording_id"):
+            _tell_parent(conn, meta["continues_recording_id"], recording_id, failure)
         conn.commit()
+
+
+def _tell_parent(conn, parent_id, child_id, failure):
+    """An addition to a meeting has no row of its own in the list: without this its meeting would say
+    "Processing the added audio…" for good, and nobody could try the addition again."""
+    row = conn.execute("SELECT id, metadata FROM recordings WHERE id = ? OR (folder_path != '' AND json_extract(metadata, '$.live_recording_id') = ?)",
+                       (parent_id, parent_id)).fetchone()
+    if not row:
+        return
+    meta = json.loads(row["metadata"]) if row["metadata"] else {}
+    for key in ("continuation_status", "continuation_started_at", "continuation_child_id"):
+        meta.pop(key, None)
+    meta.setdefault("continuation_failures", {})[child_id] = {k: failure.get(k) for k in ("code", "message")}
+    conn.execute("UPDATE recordings SET metadata = ? WHERE id = ?", (json.dumps(meta), row["id"]))
+
+
+def additions_of(recording_ids):
+    """Recordings waiting to be merged into one of these: being made, processed, or failed."""
+    marks = ",".join("?" * len(recording_ids))
+    with get_db() as conn:
+        return [r["id"] for r in conn.execute(
+            f"SELECT id FROM recordings WHERE json_extract(metadata, '$.continues_recording_id') IN ({marks})", list(recording_ids))]
 
 
 UNREADABLE = "The audio of this recording could not be read, so there is nothing to transcribe."
@@ -465,6 +489,8 @@ def set_continuation_status(recording_id, status, child_id=None):
             meta.setdefault("continuation_started_at", time.strftime("%Y-%m-%dT%H:%M:%S%z"))
             if child_id:
                 meta["continuation_child_id"] = child_id
+        elif child_id:   # the user has seen that this addition failed
+            meta.get("continuation_failures", {}).pop(child_id, None)
         else:
             meta.pop("continuation_status", None)
             meta.pop("continuation_started_at", None)
