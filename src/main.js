@@ -644,14 +644,13 @@ processingQueue.on('job', (job) => {
 // At start, before anything can be recorded.
 async function resumeLeftRecordings() {
   try {
-    const { recordings = [] } = JSON.parse(await fetchJson('/api/dashboard'));
-    const ids = leftRecordings(recordings, (id) => fs.existsSync(path.join(INBOX_DIR, `${id}.mov`)));
+    const { ids: cutOff = [], pending = [] } = JSON.parse(await fetchJson('/api/recordings/unfinished'));
+    const ids = leftRecordings(pending, (id) => fs.existsSync(path.join(INBOX_DIR, `${id}.mov`)));
     if (ids.length) console.log(`[Cora queue] ${ids.length} recording(s) left from last time; processing them`);
     for (const id of ids) {
       await backendApi.setStatus(id, 'processing').catch(() => {});
       processingQueue.enqueue(id);
     }
-    const { ids: cutOff = [] } = JSON.parse(await fetchJson('/api/recordings/unfinished'));
     if (cutOff.length) console.log(`[Cora queue] ${cutOff.length} recording(s) cut off while processing; starting again`);
     for (const id of cutOff) processingQueue.enqueue(id, { archived: true });
   } catch (err) {

@@ -2,10 +2,12 @@
 from __future__ import annotations
 import datetime as dt
 import difflib
+import functools
 import json
 import re
 import shutil
 import sys
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -57,6 +59,12 @@ def snips_payload(recording_id: str) -> list[dict[str, Any]]:
 
 
 def fuzzy_match_person(raw_name: str, people: list[dict[str, Any]]) -> dict[str, Any] | None:
+    at = _match_person(raw_name, tuple(person.get("name") or "" for person in people))
+    return None if at is None else people[at]
+
+
+@functools.lru_cache(maxsize=4096)   # the list asks for the same few names in every meeting
+def _match_person(raw_name: str, people: tuple[str, ...]) -> int | None:
     """Auto-link an AX-detected participant name to an existing Person, or
     None rather than a guess. A shared word is never enough: "Mayank Dubey"
     must not link to "Dilan Dubey", nor "Shashank Yadav" to "Neeraj Yadav".
@@ -72,10 +80,10 @@ def fuzzy_match_person(raw_name: str, people: list[dict[str, Any]]) -> dict[str,
     if not raw_tokens:
         return None
     raw_full = " ".join(raw_tokens)
-    first_name_hits: list[dict[str, Any]] = []
-    spelling_hits: list[dict[str, Any]] = []
-    for person in people:
-        tokens = (person.get("name") or "").lower().split()
+    first_name_hits: list[int] = []
+    spelling_hits: list[int] = []
+    for person, name in enumerate(people):
+        tokens = name.lower().split()
         if not tokens:
             continue
         full = " ".join(tokens)
@@ -305,8 +313,8 @@ def cloud_offer(metadata: dict) -> str | None:
     return None
 
 
-def recording_item(folder: Path | dict, detailed: bool = False, *,
-                   people: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def recording_item(folder: Path | dict, detailed: bool = False, *, people: list[dict[str, Any]] | None = None,
+                   matches: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     if isinstance(folder, dict):
         rec_data = folder
         if is_placeholder(rec_data):
@@ -337,7 +345,8 @@ def recording_item(folder: Path | dict, detailed: bool = False, *,
     timestamp = metadata.get("source_modified_at") or metadata.get("processed_at")
     profiles = speaker_profiles(diarization) if diarization else []
     
-    matches = db.get_speaker_matches(folder.name) if not isinstance(folder, dict) else []
+    if matches is None:
+        matches = db.get_speaker_matches(folder.name)
 
     for profile in profiles:
         match = next((m for m in matches if m["speaker_id"] == profile["speaker_id"]), None)
@@ -499,6 +508,9 @@ def meeting_people(folder: Path, metadata: dict, profiles: list[dict[str, Any]],
 def all_recordings() -> list[dict[str, Any]]:
     rows = db.get_all_recordings()
     people = db.get_all_people()
+    matches: dict[str, list[dict[str, Any]]] = {}
+    for match in db.get_speaker_matches(None):   # once for the list, not once per meeting
+        matches.setdefault(match["recording_id"], []).append(match)
     items = []
     for row in rows:
         # A recording started via pause/resume (or the detail page's
@@ -518,7 +530,7 @@ def all_recordings() -> list[dict[str, Any]]:
         folder = Path(row["folder_path"])
         if not folder.is_dir():
             continue
-        item = recording_item(row, people=people)
+        item = recording_item(row, people=people, matches=matches.get(folder.name, []))
         # Keep meetings whose audio was deleted after processing
         # (retain_audio off) — the transcript and notes are what matter.
         # A failed one ("Processing failed") is always kept so it can be retried.
@@ -527,8 +539,16 @@ def all_recordings() -> list[dict[str, Any]]:
     return sorted(items, key=lambda x: _parse_recorded_at(x.get("recorded_at")), reverse=True)
 
 
+@functools.lru_cache(maxsize=3)
+def _folder_bytes(root: Path, minute: int) -> int:
+    """Thousands of files to look at for one number in Settings: once a minute is often enough."""
+    return file_size_tree(root)
+
+
 def dashboard_payload() -> dict[str, Any]:
     records = all_recordings()
+    minute = int(time.time() // 60)
+    recordings_bytes = _folder_bytes(RECORDINGS, minute)
     disk = shutil.disk_usage(paths.DATA_DIR)
     # get_public_status() shells out to the macOS Keychain (a few hundred ms
     # per call) — call it once and reuse, rather than once per field below.
@@ -541,15 +561,15 @@ def dashboard_payload() -> dict[str, Any]:
             # whole thing here would both misreport "archive size" as the
             # dev environment's footprint and take seconds. Only the actual
             # data directories count.
-            "archive_bytes": file_size_tree(RECORDINGS) + file_size_tree(INBOX) + file_size_tree(PEOPLE_DIR),
-            "recordings_bytes": file_size_tree(RECORDINGS),
+            "archive_bytes": recordings_bytes + _folder_bytes(INBOX, minute) + _folder_bytes(PEOPLE_DIR, minute),
+            "recordings_bytes": recordings_bytes,
             "disk_free_bytes": disk.free, "disk_total_bytes": disk.total,
             "estimated_days_at_four_hours": round(disk.free / (44.7 * 4 * 1_000_000), 1),
         },
         "recordings": records,
         "plugins": {p["id"]: {"enabled": True} for p in plugin_host.views()},
         "ai_engine": {
-            "available": credentials.is_available(),
+            "available": bool(cred_status.get("is_configured")),   # building a client to find out loads Google's whole library
             "model": credentials.get_default_model(),
             "sends_original_audio": True,
             "speaker_diarization": True,

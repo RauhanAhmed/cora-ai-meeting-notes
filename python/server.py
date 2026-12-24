@@ -65,6 +65,7 @@ def main() -> None:
         print(f"[Cora] {ended} recording(s) without readable audio marked as failed", flush=True)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"Cora: http://{args.host}:{args.port}", flush=True)
+    idle = db.hold_open()
     # Electron stops the server with SIGTERM (pythonProcess.kill()); turn it
     # into the same clean exit as Ctrl-C so the beta sender's final flush runs.
     signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
@@ -90,6 +91,7 @@ def main() -> None:
         server.server_close()
         audio_pruning.stop()
         beta_sender.stop(final_flush=True)
+        idle.close()
 
 
 def _scan_crash_reports() -> None:
