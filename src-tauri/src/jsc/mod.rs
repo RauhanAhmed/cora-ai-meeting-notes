@@ -209,10 +209,7 @@ mod tests {
             let file = format!("{}/test/js/{}.test.js", repo.display(), name);
             let r = run_suite(&e, &lib, &file).unwrap_or_else(|e| format!("{{\"harness\":\"{e}\"}}"));
             println!("SUITE {name} {r}");
-            // call-detection has one known timing divergence (see the report); all others must be green.
-            if name != "call-detection" {
-                assert!(r.contains("\"fail\":0"), "{name}: {r}");
-            }
+            assert!(r.contains("\"fail\":0"), "{name}: {r}");
         }
     }
 
