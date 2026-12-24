@@ -27,8 +27,9 @@ thread_local! {
 
 static DELIVER: std::sync::Mutex<Option<Sender<Job>>> = std::sync::Mutex::new(None);
 
-/// Final value a harness script reports through `__host("result", ...)`.
-pub static RESULT: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+/// Final values a harness reports through `__host("result", {id, text})`, keyed by run id,
+/// so an engine left running by a hung suite cannot overwrite another run's answer.
+pub static RESULTS: std::sync::Mutex<Option<std::collections::HashMap<String, String>>> = std::sync::Mutex::new(None);
 
 pub fn install(deliver: Sender<Job>) {
     *DELIVER.lock().unwrap() = Some(deliver.clone());
@@ -74,11 +75,15 @@ fn unb64(s: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// Deliver a message to the JS thread from any thread.
-pub fn send(job: Value) {
-    if let Some(tx) = DELIVER.lock().unwrap().as_ref() {
-        let _ = tx.send(Job::Deliver(job.to_string()));
-    }
+/// This engine's delivery channel. Called on the JS thread; the sender is then moved into
+/// the threads the op starts, so messages always reach the engine that started them.
+pub fn sender() -> Option<Sender<Job>> {
+    HOST.with(|h| h.borrow().as_ref().map(|st| st.deliver.clone()))
+}
+
+/// Deliver a message to the engine that owns `tx`.
+pub fn send(tx: &Sender<Job>, job: Value) {
+    let _ = tx.send(Job::Deliver(job.to_string()));
 }
 
 fn ok(v: Value) -> Value {
@@ -202,7 +207,7 @@ pub fn sync_op(op: &str, a: &Value) -> Value {
             ok(Value::Null)
         }
         "result" => {
-            *RESULT.lock().unwrap() = Some(s("text"));
+            RESULTS.lock().unwrap().get_or_insert_with(Default::default).insert(s("id"), s("text"));
             ok(Value::Null)
         }
         "timer.start" => {
@@ -283,13 +288,15 @@ pub fn spawn_child(a: &Value) -> Value {
         st.next += 1;
         id
     });
+    let tx = sender().expect("host installed");
     let pump = |mut r: Box<dyn Read + Send>, ev: &'static str| {
+        let tx = tx.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 16 * 1024];
             loop {
                 match r.read(&mut buf) {
                     Ok(0) | Err(_) => break,
-                    Ok(n) => send(json!({ "ev": ev, "id": id, "b64": b64(&buf[..n]) })),
+                    Ok(n) => send(&tx, json!({ "ev": ev, "id": id, "b64": b64(&buf[..n]) })),
                 }
             }
         });
@@ -309,6 +316,7 @@ pub fn spawn_child(a: &Value) -> Value {
     // Poll for exit on the JS thread (the Child lives in the table there) until it is reaped.
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let watch = done.clone();
+    let tx = sender().expect("host installed");
     HOST.with(|h| {
         if let Some(st) = h.borrow_mut().as_mut() {
             if let Some(p) = st.procs.get_mut(&id) {
@@ -321,7 +329,7 @@ pub fn spawn_child(a: &Value) -> Value {
         if watch.load(std::sync::atomic::Ordering::SeqCst) {
             break;
         }
-        send(json!({ "ev": "poll", "id": id }));
+        send(&tx, json!({ "ev": "poll", "id": id }));
     });
     ok(json!({ "id": id, "pid": pid }))
 }
@@ -353,9 +361,10 @@ pub fn reap(id: u64) -> Option<Value> {
 
 /// Timer: fires one delivery after `ms`.
 pub fn timer(id: u64, ms: u64) {
+    let Some(tx) = sender() else { return };
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(ms));
-        send(json!({ "ev": "timer", "id": id }));
+        send(&tx, json!({ "ev": "timer", "id": id }));
     });
 }
 
@@ -379,15 +388,17 @@ fn http_listen(a: &Value) -> Value {
     };
     let local = listener.local_addr().map(|a| a.port()).unwrap_or(0);
     let srv = next_http_id();
+    let tx = sender().expect("host installed");
     std::thread::spawn(move || {
         for conn in listener.incoming().flatten() {
-            std::thread::spawn(move || serve_connection(srv, conn));
+            let tx = tx.clone();
+            std::thread::spawn(move || serve_connection(srv, conn, &tx));
         }
     });
     ok(json!({ "id": srv, "port": local }))
 }
 
-fn serve_connection(srv: u64, mut conn: std::net::TcpStream) {
+fn serve_connection(srv: u64, mut conn: std::net::TcpStream, tx: &Sender<Job>) {
     use std::io::BufRead;
     let mut reader = std::io::BufReader::new(conn.try_clone().unwrap());
     let mut line = String::new();
@@ -421,7 +432,7 @@ fn serve_connection(srv: u64, mut conn: std::net::TcpStream) {
     let _ = reader.read_exact(&mut body);
     let id = next_http_id();
     SOCKETS.lock().unwrap().get_or_insert_with(HashMap::new).insert(id, conn);
-    send(json!({ "ev": "req", "srv": srv, "id": id, "method": method, "url": url, "headers": headers, "b64": b64(&body) }));
+    send(tx, json!({ "ev": "req", "srv": srv, "id": id, "method": method, "url": url, "headers": headers, "b64": b64(&body) }));
 }
 
 fn http_respond(a: &Value) -> Value {
@@ -451,6 +462,7 @@ fn http_request(a: &Value) {
     let method = a.get("method").and_then(|v| v.as_str()).unwrap_or("GET").to_string();
     let body = unb64(a.get("b64").and_then(|v| v.as_str()).unwrap_or("")).unwrap_or_default();
     let headers: Vec<(String, String)> = a.get("headers").and_then(|v| v.as_object()).map(|o| o.iter().filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_string()))).collect()).unwrap_or_default();
+    let Some(tx) = sender() else { return };
     std::thread::spawn(move || {
         let res = if url.starts_with("http://") {
             plain_request(&url, &method, &headers, &body)
@@ -458,8 +470,8 @@ fn http_request(a: &Value) {
             curl_request(&url, &method, &headers, &body)
         };
         match res {
-            Ok((status, resp_headers, data)) => send(json!({ "ev": "res", "id": id, "status": status, "headers": resp_headers, "b64": b64(&data) })),
-            Err(e) => send(json!({ "ev": "reqerr", "id": id, "message": e })),
+            Ok((status, resp_headers, data)) => send(&tx, json!({ "ev": "res", "id": id, "status": status, "headers": resp_headers, "b64": b64(&data) })),
+            Err(e) => send(&tx, json!({ "ev": "reqerr", "id": id, "message": e })),
         }
     });
 }

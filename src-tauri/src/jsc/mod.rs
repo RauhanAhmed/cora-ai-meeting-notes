@@ -119,8 +119,12 @@ unsafe fn eval(ctx: JSGlobalContextRef, src: &str) -> Result<String, String> {
 }
 
 /// Boot the engine with the Node-surface shim, then run one shared test suite file.
+/// The result slot is process-wide, so suite runs are serialized (cargo runs tests in parallel).
+static SUITE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn run_suite(engine: &Engine, lib_dir: &str, file: &str) -> Result<String, String> {
-    *host::RESULT.lock().unwrap() = None;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let id = format!("run{}", NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst));
     let shim = include_str!("../../js/node-shim.js");
     engine.eval(&format!("globalThis.__LIB = {:?};", lib_dir))?;
     engine.eval(shim).map_err(|e| format!("shim: {e}"))?;
@@ -128,10 +132,10 @@ pub fn run_suite(engine: &Engine, lib_dir: &str, file: &str) -> Result<String, S
         engine.eval("globalThis.__TRACE = true;")?;
     }
     engine.eval(&format!(
-        "(async () => {{ try {{ require({file:?}); const r = await require('node:test').run((m) => __host('log', JSON.stringify({{level: 'test', text: m}}))); __host('result', JSON.stringify({{text: JSON.stringify(r)}})); }} catch (e) {{ __host('result', JSON.stringify({{text: JSON.stringify({{error: String(e && e.stack || e)}})}})); }} }})();"
+        "(async () => {{ const report = (text) => __host('result', JSON.stringify({{id: {id:?}, text: JSON.stringify(text)}})); try {{ require({file:?}); const r = await require('node:test').run((m) => __host('log', JSON.stringify({{level: 'test', text: m}}))); report(r); }} catch (e) {{ report({{error: String(e && e.stack || e)}}); }} }})();"
     )).map_err(|e| format!("start: {e}"))?;
     for _ in 0..1200 {
-        if let Some(r) = host::RESULT.lock().unwrap().clone() {
+        if let Some(r) = host::RESULTS.lock().unwrap().get_or_insert_with(Default::default).remove(&id) {
             return Ok(r);
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
