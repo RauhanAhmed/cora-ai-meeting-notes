@@ -131,3 +131,53 @@ def test_a_line_both_tracks_caught_is_noted_once_and_the_same_promise_later_agai
     ))
     assert notes["action_items_md"].count("lanterns") == 2
     assert "Owner: You" in notes["action_items_md"] and "Owner: Asha Verma" in notes["action_items_md"]
+
+
+def said(*lines_said):
+    return quick_notes([{"speaker_name": who, "start": i * 8, "end": i * 8 + 7, "text": text} for i, (who, text) in enumerate(lines_said)])
+
+
+def test_the_opening_says_what_was_decided_who_does_what_and_what_is_open():
+    overview = said(
+        ("Asha", "We decided to launch on Monday the twelfth."), ("Meera", "Okay. I will write the help article before Monday."),
+        ("Ravi", "What about supporting PayPal?"), ("Asha", "Not in this release."), ("Ravi", "I will send my notes."),
+        ("Ravi", "If the bank says yes, I will call the builder."),
+        ("Meera", "Who is going to tell the support team?"), ("Asha", "I don't know yet, let me check."))["overview"]
+    assert "**Decided:** launch on Monday the twelfth." in overview
+    assert "**Turned down:** “What about supporting PayPal? Not in this release”." in overview
+    assert "**To do:** Meera will write the help article before Monday; Ravi: “I will send my notes”." in overview
+    assert "**Still open:** “Who is going to tell the support team?”" in overview
+
+
+@pytest.mark.parametrize("text, owner, due", [
+    ("Theek hai, main help article likh dungi Monday se pehle.", "Asha", "Monday"),
+    ("Main shukrawar tak report bana dunga.", "Asha", "Friday"),
+    ("ठीक है, मैं सोमवार से पहले हेल्प आर्टिकल लिख दूंगी।", "Asha", "Monday"),
+    ("मैं थर्सडे तक बजट भेजूंगा।", "Asha", "Thursday"),
+    ("Mujhe kal tak link bhej dijiye.", "unassigned", "tomorrow"),
+    ("Aur graphs bhi chahiye, Dev tum graphs bhi laga dena.", "Dev Rao", ""),
+    ("Dev agle hafte sheet bhej dega.", "Dev Rao", "next week"),
+])
+def test_hindi_tasks_have_an_owner_and_a_day(text, owner, due):
+    tasks = said(("Asha", text), ("Dev Rao", "Haan, theek hai."))["action_items_md"]
+    assert tasks.endswith(f"(Owner: {owner}{', Due: ' + due if due else ''})")
+
+
+@pytest.mark.parametrize("text", ["Dekhiye, yeh kaam bahut mushkil hai.", "Kal usne report bhej diya tha.", "Hum dekhenge kya hota hai.", "Main ghar par rahunga aaj.",
+                                  "कल उसने फाइल भेज दी थी।", "मैं यहाँ रहूंगा कल तक।", "Yeh is tarah mein nahi hoga theek.", "We will not know until Friday comes.", "I'll share my screen now."])
+def test_everyday_hindi_and_english_that_is_neither_a_task_nor_a_decision(text):
+    notes = said(("Asha", text))
+    assert (notes["action_items_md"], notes["decisions_md"]) == (NONE, NONE)
+
+
+@pytest.mark.parametrize("text", ["We will not renew the old lease.", "Logo change nahi karenge abhi.", "PayPal इस रिलीज़ में नहीं होगा।"])
+def test_what_was_turned_down_is_noted_and_never_as_decided(text):
+    notes = said(("Asha", text))
+    assert text in notes["decisions_md"] and "**Turned down:**" in notes["overview"] and "**Decided:**" not in notes["overview"]
+
+
+def test_speech_without_full_stops_is_taken_apart_but_a_condition_is_kept():
+    notes = said(("Ravi", "The page is finished but the refund button fails I will fix the refund button by Thursday we decided to launch on Monday the twelfth"))
+    assert notes["action_items_md"] == "- I will fix the refund button by Thursday (Owner: Ravi, Due: Thursday)"
+    assert "launch on Monday the twelfth" in notes["decisions_md"] and "refund" not in notes["decisions_md"]
+    assert "If the client says yes to the new price I will" in said(("Ravi", "If the client says yes to the new price I will send the contract."))["action_items_md"]
