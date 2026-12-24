@@ -29,6 +29,7 @@ const readline = require('readline');
 const { createMainLog, isServiceFailure } = require('./main-log');
 const { createExportFile } = require('./main/export-file');
 const { createMenuBar } = require('./main/menu-bar');
+const { leftRecordings } = require('./main/left-recordings');
 const { resolveShellUrl } = require('./main/shell-page');
 
 // Mirror main-process console output to a local daily log (never uploaded).
@@ -639,6 +640,21 @@ processingQueue.on('job', (job) => {
   publishState();
 });
 
+// At start, before anything can be recorded.
+async function resumeLeftRecordings() {
+  try {
+    const { recordings = [] } = JSON.parse(await fetchJson('/api/dashboard'));
+    const ids = leftRecordings(recordings, (id) => fs.existsSync(path.join(INBOX_DIR, `${id}.mov`)));
+    if (ids.length) console.log(`[Cora queue] ${ids.length} recording(s) left from last time; processing them`);
+    for (const id of ids) {
+      await backendApi.setStatus(id, 'processing').catch(() => {});
+      processingQueue.enqueue(id);
+    }
+  } catch (err) {
+    console.error('[Cora queue] could not look for recordings left from last time:', err && err.message);
+  }
+}
+
 function onCaptureStarted(s) {
   refreshSelfName();
   notify({
@@ -1096,6 +1112,7 @@ app.whenReady().then(async () => {
   refreshSelfName();
   recordAppStarted().catch((err) => console.warn('[Cora usage] app_started not recorded:', err && err.message));
 
+  await resumeLeftRecordings();
   if (!startHidden) createWindow();   // else the first time Cora is opened
   if (!startHidden) askForMissingPermissions();
   menuBar.ensureLoginItemDefault();
