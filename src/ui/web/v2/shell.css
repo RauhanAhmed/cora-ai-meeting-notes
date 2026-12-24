@@ -154,6 +154,8 @@ select.inp,.field select,.proc select{appearance:none;-webkit-appearance:none;pa
 .seg button.on,.seg button[aria-selected="true"]{background:var(--bg);color:var(--ink);font-weight:550;box-shadow:0 1px 2px rgba(0,0,0,.09)}
 .tag{display:inline-flex;align-items:center;gap:6px;color:var(--ink)}
 .status{display:inline-flex;align-items:center;gap:6px;padding:1px 8px;border-radius:6px;font-size:12px;font-weight:530;background:var(--hover);color:var(--ink2);white-space:nowrap}
+.warnbox{display:flex;align-items:center;gap:16px;margin:0 0 20px;padding:12px 14px;border:1px solid var(--amber);border-radius:10px;background:var(--amberSoft);color:var(--ink)}
+.warnbox>div{flex:1}.warnbox strong{color:var(--amber)}.warnbox p{margin:3px 0 0;font-size:12.5px}.warnbox .btn{flex:none}
 .status.warn,.status.processing,.status.paused,.status.needs_diarization,.status.needs_speaker_confirmation{background:var(--amberSoft);color:var(--amber)}
 .status.ok,.status.ready,.status.done,.status.draft{background:var(--greenSoft);color:var(--green)}
 .status.bad,.status.failed,.status.recording{background:var(--redSoft);color:var(--red)}
