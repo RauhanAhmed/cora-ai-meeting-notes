@@ -85,7 +85,9 @@ function parseHelperLine(raw) {
   return null;
 }
 
-const EXIT_TIMEOUT_MS = 15000;
+// The recorder finishes the audio file as it exits, which a Mac that macOS has
+// slowed down can take long over; killed before that, the whole recording is lost.
+const EXIT_TIMEOUT_MS = 60000;
 
 const KILL_GRACE_MS = 2000;
 
