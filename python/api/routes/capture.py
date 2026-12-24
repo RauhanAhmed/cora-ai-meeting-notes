@@ -55,10 +55,17 @@ def post_api_recording_live_entry(req, path: str, body: dict) -> None:
     # "Snap Meeting Slide" screenshot is captured + OCR'd, so it
     # lands inline in the live chat-style feed at the moment it
     # was actually taken — not bolted on after the fact.
-    import snips
     at = body.get("at_seconds")
-    snips.add(str(body.get("id", "")), at=float(at) if isinstance(at, (int, float)) else None,
-              text=str(body.get("text") or "") or None, image=str(body.get("image_path") or "") or None)
+    rec_id, kind = str(body.get("id", "")), str(body.get("type", "screenshot"))
+    if kind == "screenshot":
+        import snips
+        snips.add(rec_id, at=float(at) if isinstance(at, (int, float)) else None,
+                  text=str(body.get("text") or "") or None, image=str(body.get("image_path") or "") or None)
+        return req.send_json({"ok": True})
+    if not db.get_recording(rec_id):   # who started speaking, from the tiles
+        raise FileNotFoundError(rec_id)
+    db.add_live_transcript_entry(rec_id, entry_type=kind, speaker_id=body.get("speaker_id"),
+                                 start_seconds=at, end_seconds=at, text=body.get("text"))
     return req.send_json({"ok": True})
 
 
