@@ -32,6 +32,9 @@ _DECIDED = re.compile(
     r"we are going with|we(’|')re going with|agreed to|(final|tay|decide) (kar|ho) (diya|liya|gaya|lete))\b"
     r"|(तय|फाइनल|फ़ाइनल) (कर|हो) ?(दिया|लिया|गया|लेते)", re.I)
 _NOT = re.compile(r"\b(not|never|nahi|nahin)\b|n(’|')t\b|नहीं", re.I)
+_MAYBE = re.compile(r"\b(if|maybe|perhaps|might|should|unless|agar|shayad)\b|\?$|अगर|शायद", re.I)
+_TOGETHER = re.compile(r"\b(we will|we(’|')ll|(kar|bhej|dekh|bata|bana)? ?(denge|lenge)|karenge|bhejenge)\b|देंगे|करेंगे", re.I)
+_NOT_A_PERSON = re.compile(r"^(the|a|an|our|your|their|his|her|my|each|every|no)\b|\b(client|customer|vendor|team|company|office|legal|finance|hr|sales|marketing|support|engineering|management|server|app|system|project|meeting)s?$", re.I)
 _THIRD = re.compile(r"\b(?P<who>[A-Z][\w-]+(?: [A-Z][\w-]+)?) (?:will|is going to) (?!be\b|have\b|not\b|never\b)\w+")
 _CALLED = re.compile(r"^(?:(?:okay|ok|so|and|hey|hi|yes|great),? )?(?P<who>[A-Z][\w-]+),? (?:can|could) you\b|^(?P<who2>[A-Z][\w-]+), please\b")
 _WONDER = re.compile(r"\b(can|could) you (believe|imagine|guess|see|hear)\b", re.I)
@@ -162,12 +165,18 @@ def quick_notes(segments: list[dict[str, Any]], user_notes: str = "") -> dict[st
             third = _THIRD.search(sentence)
             if third and (third["who"].lower() in _STOP | _NOT_A_NAME | _CALENDAR or not _TASK_VERB.search(sentence)):
                 third = None
-            if size >= 4 and _DECIDED.search(sentence) and not _NOT.search(sentence):
+            if size >= 4 and _DECIDED.search(sentence) and not (_NOT.search(sentence) or _MAYBE.search(sentence)):
                 decisions.append(f"- {line} ({turn['who']}, {_clock(turn['at'])})")
             elif size >= 4 and (_TASK.search(sentence) or third) and not (_SMALL_TALK.search(sentence) or _WONDER.search(sentence) or _NOT.search(sentence)):
                 called = _CALLED.search(sentence)
                 named = third["who"] if third else called and (called["who"] or called["who2"])
-                owner = named if named and named.lower() not in _STOP | _NOT_A_NAME else "unassigned" if _ASKED.search(sentence) or GENERIC.match(turn["who"]) and turn["who"] != "You" else turn["who"]
+                if named:   # someone on the call by their full name; "The Client will send it" names no owner
+                    owner = next((p for p in people if named.lower() in (p.lower(), p.split()[0].lower())),
+                                 "unassigned" if _NOT_A_PERSON.search(named) or named.lower() in _STOP | _NOT_A_NAME else named)
+                elif _ASKED.search(sentence) or _TOGETHER.search(sentence) or GENERIC.match(turn["who"]) and turn["who"] != "You":
+                    owner = "unassigned"
+                else:
+                    owner = turn["who"]
                 due = _DUE.search(sentence)
                 tasks.append(f"- {line} (Owner: {owner}{', Due: ' + due.group(2) if due else ''})")
             elif size >= 4 and sentence.endswith("?") and not _SMALL_TALK.search(sentence):

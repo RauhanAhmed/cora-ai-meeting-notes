@@ -1,7 +1,6 @@
 let isPaused = false;
 let isMicMuted = false;
 let startTimeMs = Date.now();
-let timerInterval = null;
 let drawerOpen = false;
 
 function showToast(msg) {
@@ -186,7 +185,7 @@ if (window.electronAPI?.onLiveCaption) window.electronAPI.onLiveCaption(addCapti
 window.electronAPI?.getLiveStatus?.().then(showLiveStatus).catch(() => {});
 
 // Timer loop
-timerInterval = setInterval(updateTimer, 1000);
+setInterval(updateTimer, 1000);
 
 // Controls
 document.getElementById('btnSnap')?.addEventListener('click', async () => {

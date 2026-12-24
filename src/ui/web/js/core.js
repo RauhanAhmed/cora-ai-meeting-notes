@@ -114,6 +114,8 @@ async function openPerson(id){
 }
 
 let pollTimer = null;
+// Hidden, the list is followed slowly: catch up when the window is back.
+document.addEventListener?.('visibilitychange', () => { if (!document.hidden && pollTimer) load(); });
 async function load(){
   data = await api('/api/dashboard');
   renderSessions(); renderStorage();

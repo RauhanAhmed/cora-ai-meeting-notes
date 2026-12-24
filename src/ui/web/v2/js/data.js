@@ -23,6 +23,8 @@ async function refreshMeetings(){
   if(processing || store.recordings.some(r => PENDING.has(r.analysis_stage) || r.continuation_status)) pollTimer = setTimeout(() => refreshMeetings().catch(() => {}), processing && !document.hidden ? 3000 : 20000);
   storeChanged();
 }
+// Hidden, the list is followed slowly: catch up when the window is back.
+if(typeof document !== 'undefined') document.addEventListener?.('visibilitychange', () => { if(!document.hidden && pollTimer) refreshMeetings().catch(() => {}); });
 async function refreshFolders(){
   store.folders = (await api('/api/folders')).folders || [];
   storeChanged();

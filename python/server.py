@@ -55,8 +55,8 @@ def main() -> None:
     # into the same clean exit as Ctrl-C so the beta sender's final flush runs.
     signal.signal(signal.SIGTERM, _raise_keyboard_interrupt)
     import threading
-    if os.environ.get("VOICECOACH_API_TOKEN"):  # started by the app, not by hand
-        threading.Thread(target=_end_with_app, args=(os.getppid(),), name="end-with-app", daemon=True).start()
+    if os.environ.get("CORA_APP_PID"):  # started by the app (src/main.js), not by hand
+        threading.Thread(target=_end_with_app, args=(int(os.environ["CORA_APP_PID"]),), name="end-with-app", daemon=True).start()
     import usage_events
     usage_events.seed_display_name()  # beta builds, once: name teammates who onboarded before 0.4.4
     threading.Thread(target=_backfill_identity, name="identity-backfill", daemon=True).start()
@@ -123,7 +123,7 @@ def _end_with_app(app_pid: int) -> None:
     try:
         queue = select.kqueue()
         queue.control([select.kevent(app_pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT)], 0)
-        while app_pid > 1 and not queue.control(None, 1):
+        while not queue.control(None, 1):
             pass
     except ProcessLookupError:
         pass  # already gone

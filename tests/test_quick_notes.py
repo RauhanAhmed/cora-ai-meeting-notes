@@ -107,3 +107,17 @@ def test_odd_times_long_calls_and_the_users_own_notes():
 def test_notes_made_by_quick_notes_do_not_block_a_model_downloaded_later(fake_text):
     with text_model.text_model({"provider": "local_mlx", "model": "quick"}) as model:
         assert not model.missing and model.model == "saved-local_mlx"
+
+
+def test_an_owner_is_someone_on_the_call_and_a_condition_is_no_decision():
+    notes = quick_notes([
+        {"speaker_name": "Asha Verma", "start": 0, "end": 4, "text": "The Client will send the signed copy on Monday."},
+        {"speaker_name": "Asha Verma", "start": 5, "end": 9, "text": "Ravi will send the garden plan tomorrow."},
+        {"speaker_name": "Ravi Nair", "start": 10, "end": 14, "text": "We will finish the lantern order today."},
+        {"speaker_name": "Ravi Nair", "start": 15, "end": 19, "text": "If they agree, we'll go with the blue lanterns."},
+        {"speaker_name": "Ravi Nair", "start": 20, "end": 24, "text": "I will call the florist."},
+    ])
+    tasks = notes["action_items_md"].splitlines()
+    assert ["unassigned" in t for t in tasks[:3]] == [True, False, True]
+    assert "Owner: Ravi Nair" in tasks[1] and "Owner: Ravi Nair" in tasks[-1]
+    assert "None noted" in notes["decisions_md"]
