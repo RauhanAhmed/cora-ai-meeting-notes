@@ -53,21 +53,56 @@ let liveView = null;   // { id, cursor, lines: Map key -> line, loading }
 const liveKey = l => `${l.recording_id || l.chunkId}:${l.track}:${l.seg}`;
 
 function liveViewFor(id){
-  if(!liveView || liveView.id !== id) liveView = { id, cursor: 0, lines: new Map(), loading: null };
+  if(!liveView || liveView.id !== id) liveView = { id, cursor: 0, lines: new Map(), changed: new Set(), loading: null };
   return liveView;
 }
 
+function setLiveLine(view, key, line){
+  if(line) view.lines.set(key, line); else view.lines.delete(key);
+  view.changed.add(key);
+}
+
+// Only the lines that changed are drawn: redrawing them all for every caption
+// made each one cost more the longer the call went on.
 function drawLiveTranscript(view, label){
   const host = $('#notepadTranscript');
   if(!host || !liveView || liveView !== view) return;
-  const lines = [...view.lines.values()].sort((a, b) => (a.start - b.start) || (a.track === 'mic' ? -1 : 1));
-  const rows = lines.map(l => `
-      <div class="timeline-turn live-turn${l.final ? '' : ' live-partial'}"${voiceStyle(l.track === 'mic' ? 'You' : (l.speaker || 'Them'))}><div class="timeline-turn-head">
-        <span class="timeline-speaker">${esc(l.track === 'mic' ? 'You' : (l.speaker || 'Them'))}</span>
-        <span class="timeline-time">${fmtDuration(l.start)}</span></div>
-        <p class="timeline-text">${esc(l.text)}</p></div>`).join('');
-  const retryBtn = view.retry ? ` <button type="button" class="button secondary small" data-retry-processing="${esc(view.id)}">Retry</button>` : '';
-  host.innerHTML = `<p class="muted live-transcript-label">${esc(label)}${retryBtn}</p>${rows || '<p class="muted">Captions appear here as people speak.</p>'}`;
+  const head = `${esc(label)}${view.retry ? ` <button type="button" class="button secondary small" data-retry-processing="${esc(view.id)}">Retry</button>` : ''}`;
+  if(!view.list || view.list.parentNode !== host){   // first time, or something else was shown here
+    host.innerHTML = '';
+    view.head = document.createElement('p');
+    view.head.className = 'muted live-transcript-label';
+    view.list = document.createElement('div');
+    view.empty = document.createElement('p');
+    view.empty.className = 'muted';
+    view.empty.textContent = 'Captions appear here as people speak.';
+    host.append(view.head, view.list, view.empty);
+    view.rows = new Map();
+    view.changed = new Set(view.lines.keys());
+    view.headShown = null;
+  }
+  if(view.headShown !== head){ view.head.innerHTML = head; view.headShown = head; }
+  for(const key of view.changed) drawLiveLine(view, key);
+  view.changed.clear();
+  view.empty.hidden = view.lines.size > 0;
+}
+
+function drawLiveLine(view, key){
+  const l = view.lines.get(key);
+  let row = view.rows.get(key);
+  if(!l){ row?.remove(); view.rows.delete(key); return; }
+  if(!row){ row = document.createElement('div'); view.rows.set(key, row); }
+  const who = l.track === 'mic' ? 'You' : (l.speaker || 'Them');
+  row.className = `timeline-turn live-turn${l.final ? '' : ' live-partial'}`;
+  if(window.voiceColor) row.setAttribute('style', `--v:${window.voiceColor(who)}`);
+  row.innerHTML = `<div class="timeline-turn-head"><span class="timeline-speaker">${esc(who)}</span>
+    <span class="timeline-time">${fmtDuration(l.start)}</span></div><p class="timeline-text">${esc(l.text)}</p>`;
+  // In order of time, yours first. New lines belong at the end, so look from there.
+  row.liveAt = [l.start, l.track === 'mic' ? 0 : 1];
+  const after = other => other.liveAt[0] > row.liveAt[0] || (other.liveAt[0] === row.liveAt[0] && other.liveAt[1] > row.liveAt[1]);
+  let next = null, prev = view.list.lastElementChild;
+  while(prev && (prev === row || after(prev))){ if(prev !== row) next = prev; prev = prev.previousElementSibling; }
+  if(row.parentNode !== view.list || row.nextElementSibling !== next) view.list.insertBefore(row, next);
 }
 
 async function renderLiveTranscript(record, label = 'Live captions · a draft until processing finishes', retry = false){
@@ -80,7 +115,7 @@ async function renderLiveTranscript(record, label = 'Live captions · a draft un
     try{
       for(let i = 0; i < 20; i++){
         const res = await api(`/api/recording/live-transcript?id=${encodeURIComponent(record.id)}&since=${view.cursor}`);
-        res.lines.forEach(l => view.lines.set(liveKey(l), l));
+        res.lines.forEach(l => setLiveLine(view, liveKey(l), l));
         const done = res.cursor === view.cursor;
         view.cursor = res.cursor;
         if(done || !res.lines.length) break;
@@ -98,8 +133,8 @@ function liveLabel(tv){
 
 window.electronAPI?.onLiveCaption?.(c => {
   if(!liveView || !c || (c.recordingId !== liveView.id && c.chunkId !== liveView.id)) return;
-  if(c.dropped) liveView.lines.delete(liveKey(c));   // a mic echo of the other side
-  else liveView.lines.set(liveKey(c), { recording_id: c.chunkId, track: c.track, seg: c.seg, speaker: c.speaker,
+  if(c.dropped) setLiveLine(liveView, liveKey(c), null);   // a mic echo of the other side
+  else setLiveLine(liveView, liveKey(c), { recording_id: c.chunkId, track: c.track, seg: c.seg, speaker: c.speaker,
     start: c.start, end: c.end, text: c.text, final: c.final });
   const shown = selectedRecording();
   if(shown?.id === liveView.id && shown.transcript_view?.source === 'live') drawLiveTranscript(liveView, liveLabel(shown.transcript_view));

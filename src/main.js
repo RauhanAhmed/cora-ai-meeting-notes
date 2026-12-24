@@ -811,7 +811,7 @@ handleTrusted('floater-menu', async (_event, compact) => {
 handleTrusted('floater-captions', async () => {
   try {
     const bar = JSON.parse(await fetchJson('/api/recording-bar'));
-    const mode = bar.live_mode !== 'off' ? bar.live_mode : (bar.live.includes('on_device_multilingual') ? 'on_device_multilingual' : 'on_device');
+    const mode = bar.live_mode !== 'off' && bar.live.includes(bar.live_mode) ? bar.live_mode : (bar.live.includes('on_device_multilingual') ? 'on_device_multilingual' : 'on_device');
     return { message: await setLiveCaptions(mode, bar) };
   } catch (err) {
     return { message: (err && err.message) || 'Captions could not be turned on' };

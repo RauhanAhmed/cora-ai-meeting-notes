@@ -19,7 +19,8 @@ MODES = ('local_light', 'local_thorough', 'cloud')
 # `transcription`: off, on this Mac, or Google Chirp streaming on Vertex.
 LIVE_MODES = ('off', 'on_device', 'on_device_multilingual', 'on_device_hinglish', 'cloud_vertex')
 # on_device_multilingual: python/live_compact.py, a streaming model on either chip.
-LIVE_MULTILINGUAL_MIN_GB = 16  # about 1 GB per track, beside the call
+LIVE_MULTILINGUAL_MIN_GB = 16  # about 1 GB, beside the call
+LIVE_MULTILINGUAL_MIN_CORES = 4  # it keeps about half of one busy while people speak
 # on_device_hinglish: python/live_whisper.py with this MLX model, on this Mac.
 # Measured best of the local live engines on Hinglish calls (Nov 2026).
 LIVE_HINGLISH_MODEL = 'mayank-dubey-ai/whisper-large-v3-turbo-hinglish-mlx'
@@ -193,6 +194,8 @@ def live_multilingual_refusal():
         return 'unavailable'
     if 0 < _memory_bytes() / 1024**3 < LIVE_MULTILINGUAL_MIN_GB:
         return 'low_memory'
+    if 0 < _cores() < LIVE_MULTILINGUAL_MIN_CORES:
+        return 'too_slow'
     return None if config.model_ready(local_engine.SPEECH_DEFAULT) else 'model_missing'
 
 
@@ -303,6 +306,15 @@ def _memory_bytes():
         return 0
     try:
         return int(subprocess.check_output(['sysctl', '-n', 'hw.memsize'], text=True).strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0
+
+
+@functools.lru_cache(maxsize=1)
+def _cores():
+    """Real cores, not hyperthreads; 0 when unknown."""
+    try:
+        return int(subprocess.check_output(['sysctl', '-n', 'hw.physicalcpu'], text=True).strip())
     except (OSError, ValueError, subprocess.SubprocessError):
         return 0
 

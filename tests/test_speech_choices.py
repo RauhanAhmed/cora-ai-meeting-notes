@@ -165,3 +165,36 @@ def test_frames_from_the_recorder_are_split_by_track():
     frame = lambda tag, a: tag + b"\0\0\0" + (len(a) * 4).to_bytes(4, "little") + a.tobytes()  # noqa: E731
     got = list(live_compact.split_frames(io.BytesIO(frame(b"M", samples[:1000]) + frame(b"S", samples) + frame(b"M", samples[1000:]) + b"S\0")))
     assert [t for t, _ in got] == ["sys", "mic"] and np.array_equal(got[1][1], samples[:1600])
+
+
+def test_captions_rest_while_the_mac_is_hot():
+    now, level = [0.0], [0]
+    heat = live_compact.Heat(lambda: level[0], lambda: now[0])
+    seen = []
+    for at, hot in ((0, 0), (5, 2), (10, 2), (60, 1), (69, 1), (75, 1), (90, 0)):
+        now[0], level[0] = at, hot
+        seen.append(heat.resting())
+    assert seen == [False, False, True, True, True, False, False], "asked every 10 s; back a minute after it cooled"
+    assert isinstance(live_compact.heat_level()(), int)
+
+
+def test_a_resting_engine_decodes_nothing_and_says_so(monkeypatch):
+    monkeypatch.setattr(live_compact, "readable", lambda text: text)
+    resting = iter([False] * 5 + [True] * 40 + [False] * 400)
+
+    class Fake:
+        def resting(self): return next(resting)
+    fed, out = [], []
+
+    class Stream:
+        def feed(self, audio): fed.append(len(audio))
+        def committed(self): return ""
+        def finish(self): return "later words"
+        def close(self): pass
+    wave = np.sin(np.arange(1600) / 3).astype(np.float32) * 0.2
+    frames = [("sys", wave)] * 75 + [("sys", wave * 0.0001)] * 10
+    assert live_compact.run_both(frames, lambda: (Stream, None), "m", lambda k, p: out.append((k, p)), heat=Fake()) == 0
+    assert [(p["track"], p["state"], p.get("code")) for k, p in out if k == "LIVE_STATUS"] == [
+        ("mic", "paused", "hot"), ("sys", "paused", "hot"), ("mic", "running", None), ("sys", "running", None)]
+    final = [p for k, p in out if k == "LIVE_FINAL"]
+    assert len(final) == 1 and final[0]["start"] >= 4.2, "times stay right after a rest"

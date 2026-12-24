@@ -161,7 +161,10 @@ function showLiveStatus(status) {
     resizeFloater();
   }
   const paused = document.getElementById('livePaused');
-  if (paused) paused.hidden = !(on && status.state === 'paused');
+  if (paused) {
+    paused.hidden = !(on && status.state === 'paused');
+    paused.textContent = status && status.code === 'hot' ? 'Captions resting while your Mac cools' : 'Live captions paused';
+  }
   const badge = document.getElementById('liveCloudBadge');
   if (badge) badge.hidden = !(on && status.cloud);
 }

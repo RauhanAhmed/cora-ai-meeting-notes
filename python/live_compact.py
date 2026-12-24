@@ -36,6 +36,10 @@ THREADS = 2       # per track; a call must keep the other cores
 FEED_S = 0.5      # audio handed to the model at a time
 SKIP_AFTER_S = 15.0   # this far behind the call, captions jump ahead ...
 GIVE_UP_S = 2.0       # ... to about here; at the end, nothing older is still decoded
+NICE = 5              # the call and whatever the person is doing come first
+HOT = 2               # macOS's heat level (0 none, 1 warm, 2 it slows the Mac down): captions rest from here ...
+HEAT_EVERY_S = 10.0   # ... and return once it is below HOT for REST_S
+REST_S = 60.0
 
 
 class StreamLive(live_whisper.WhisperLive):
@@ -81,6 +85,34 @@ class StreamLive(live_whisper.WhisperLive):
         if self.stream is not None:
             self.stream.close()
         self.stream, self.fed = None, 0
+
+
+class Heat:
+    """Whether captions should rest because the Mac is hot. The recording goes on,
+    and the full transcript is made from it."""
+    def __init__(self, level: Callable[[], int], clock: Callable[[], float] = time.monotonic) -> None:
+        self.level, self.clock, self.asked, self.hot_at = level, clock, -math.inf, -math.inf
+
+    def resting(self) -> bool:
+        now = self.clock()
+        if now - self.asked >= HEAT_EVERY_S:
+            self.asked = now
+            if self.level() >= HOT:
+                self.hot_at = now
+        return now - self.hot_at < REST_S
+
+
+def heat_level() -> Callable[[], int]:
+    """Reads macOS's own heat level; always 0 where it cannot be read."""
+    import ctypes
+    try:
+        system = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        token, state = ctypes.c_int(), ctypes.c_uint64()
+        if system.notify_register_check(b"com.apple.system.thermalpressurelevel", ctypes.byref(token)) != 0:
+            return lambda: 0
+        return lambda: state.value if system.notify_get_state(token, ctypes.byref(state)) == 0 else 0
+    except (OSError, AttributeError):
+        return lambda: 0
 
 
 class Loudness:
@@ -164,7 +196,8 @@ def split_frames(stdin):
             rest[track] = rest[track][size:]
 
 
-def run_both(frames, open_model: Callable, model: str, emit: Callable[[str, dict], None] = live_whisper.emit_line) -> int:
+def run_both(frames, open_model: Callable, model: str, emit: Callable[[str, dict], None] = live_whisper.emit_line,
+             heat: Heat | None = None) -> int:
     """Both sides of the call on one loaded model. The other side streams; your
     phrases are decoded in between (the model does one thing at a time)."""
     inbox: "queue.Queue" = queue.Queue()
@@ -187,11 +220,21 @@ def run_both(frames, open_model: Callable, model: str, emit: Callable[[str, dict
         emit("LIVE_ENGINE", {"track": t, "engine": ENGINE, "model": model})
     loudness = Loudness()
     call, mic = StreamLive("sys", open_stream, emit), MicLive("mic", transcribe, emit, loudness=loudness)
-    skipping = False
+    skipping = resting = False
     try:
         while (item := inbox.get()) is not None:
             track, chunk, arrived = item
             behind = time.monotonic() - arrived
+            if heat is not None and heat.resting() != resting:
+                resting = not resting
+                if resting:
+                    call.drop()
+                    mic.drop()
+                for t in tracks:
+                    emit("LIVE_STATUS", {"track": t, "state": "paused", "code": "hot"} if resting else {"track": t, "state": "running"})
+            if resting:
+                (call if track == "sys" else mic).samples += len(chunk)
+                continue
             if behind > (GIVE_UP_S if skipping else SKIP_AFTER_S) or (ended.is_set() and behind > GIVE_UP_S):
                 # A busy Mac: old captions help nobody, and grinding through them makes it
                 # busier. Jump to now; the full transcript is made from the recording.
@@ -266,7 +309,11 @@ def main() -> int:
     parser.add_argument("--realtime", action="store_true", help="pace --wav at real time")
     args = parser.parse_args()
     if args.both_tracks:
-        return run_both(split_frames(sys.stdin.buffer), lambda: model_calls(args.model), args.model)
+        try:
+            os.nice(NICE)
+        except OSError:
+            pass  # not allowed: run as before
+        return run_both(split_frames(sys.stdin.buffer), lambda: model_calls(args.model), args.model, heat=Heat(heat_level()))
     if not args.track:
         parser.error("--track or --both-tracks is required")
     chunks = live_whisper._wav_chunks(args.wav) if args.wav else live_whisper._stdin_chunks(sys.stdin.buffer)
