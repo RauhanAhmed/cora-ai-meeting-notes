@@ -147,6 +147,11 @@ function renderCaptions() {
 }
 
 let lastLiveStatus = null;
+const RESTING = {
+  hot: 'Captions resting while your Mac cools',
+  slowed: 'Captions resting: macOS has slowed this Mac',
+  low_battery: 'Captions resting: battery low',
+};
 function showLiveStatus(status) {
   lastLiveStatus = status;
   const box = document.getElementById('liveCaptions');
@@ -163,7 +168,7 @@ function showLiveStatus(status) {
   const paused = document.getElementById('livePaused');
   if (paused) {
     paused.hidden = !(on && status.state === 'paused');
-    paused.textContent = status && status.code === 'hot' ? 'Captions resting while your Mac cools' : 'Live captions paused';
+    paused.textContent = RESTING[status && status.code] || 'Live captions paused';
   }
   const badge = document.getElementById('liveCloudBadge');
   if (badge) badge.hidden = !(on && status.cloud);

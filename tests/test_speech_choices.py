@@ -1,6 +1,9 @@
 """The recording bar's speech engines, speech and notes on different providers,
 and the streaming live captions engine."""
 import json
+import re
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -8,6 +11,7 @@ import pytest
 import credentials
 import db
 import live_compact
+import power
 import live_whisper
 import policy
 import processing
@@ -167,24 +171,40 @@ def test_frames_from_the_recorder_are_split_by_track():
     assert [t for t, _ in got] == ["sys", "mic"] and np.array_equal(got[1][1], samples[:1600])
 
 
-def test_captions_rest_while_the_mac_is_hot():
-    now, level = [0.0], [0]
-    heat = live_compact.Heat(lambda: level[0], lambda: now[0])
+def test_captions_rest_while_the_mac_struggles():
+    now, state = [0.0], [None]
+    rest = power.Rest(lambda: state[0], lambda: now[0])
     seen = []
-    for at, hot in ((0, 0), (5, 2), (10, 2), (60, 1), (69, 1), (75, 1), (90, 0)):
-        now[0], level[0] = at, hot
-        seen.append(heat.resting())
-    assert seen == [False, False, True, True, True, False, False], "asked every 10 s; back a minute after it cooled"
-    assert isinstance(live_compact.heat_level()(), int)
+    for at, why in ((0, None), (5, "hot"), (10, "slowed"), (60, None), (69, None), (75, None), (90, None)):
+        now[0], state[0] = at, why
+        seen.append(rest.why())
+    assert seen == [None, None, "slowed", "slowed", "slowed", None, None], "asked every 10 s; back after a minute of calm"
+
+
+def test_what_counts_as_struggling(monkeypatch):
+    fine = dict(heat=1, speed=100, battery=80, plugged_in=False)
+    judge = lambda **change: power.judge(**{**fine, **change})  # noqa: E731
+    assert judge() is None and judge(speed=None, battery=None) is None
+    assert judge(speed=22) == "slowed" and judge(speed=75) is None
+    assert judge(battery=20) == "low_battery" and judge(battery=20, plugged_in=True) is None
+    assert judge(battery=3, plugged_in=True, speed=22) == "low_battery"
+    assert judge(heat=2) == "hot"
+    monkeypatch.delenv("CORA_STRAIN", raising=False)
+    told = re.search(r"InternalBattery.*?(\d+)%", subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True).stdout) if sys.platform == "darwin" else None
+    if told:
+        assert abs(power.battery()[0] - int(told.group(1))) <= 1
+    assert power.strain() in (None, "low_battery", "slowed", "hot")
+    monkeypatch.setenv("CORA_STRAIN", "slowed")
+    assert power.strain() == "slowed"
 
 
 def test_a_resting_engine_decodes_nothing_and_says_so(monkeypatch):
     monkeypatch.setattr(live_compact, "readable", lambda text: text)
-    resting = iter([False] * 5 + [True] * 40 + [False] * 400)
+    reasons = iter([None] * 6 + ["slowed"] * 40 + [None] * 400)
 
     class Fake:
-        def resting(self): return next(resting)
-    fed, out = [], []
+        def why(self): return next(reasons)
+    fed, out, loads = [], [], []
 
     class Stream:
         def feed(self, audio): fed.append(len(audio))
@@ -193,11 +213,21 @@ def test_a_resting_engine_decodes_nothing_and_says_so(monkeypatch):
         def close(self): pass
     wave = np.sin(np.arange(1600) / 3).astype(np.float32) * 0.2
     frames = [("sys", wave)] * 75 + [("sys", wave * 0.0001)] * 10
-    assert live_compact.run_both(frames, lambda: (Stream, None), "m", lambda k, p: out.append((k, p)), heat=Fake()) == 0
+    assert live_compact.run_both(frames, lambda: loads.append(1) or (Stream, None), "m", lambda k, p: out.append((k, p)), rest=Fake()) == 0
     assert [(p["track"], p["state"], p.get("code")) for k, p in out if k == "LIVE_STATUS"] == [
-        ("mic", "paused", "hot"), ("sys", "paused", "hot"), ("mic", "running", None), ("sys", "running", None)]
+        ("mic", "paused", "slowed"), ("sys", "paused", "slowed"), ("mic", "running", None), ("sys", "running", None)]
     final = [p for k, p in out if k == "LIVE_FINAL"]
     assert len(final) == 1 and final[0]["start"] >= 4.2, "times stay right after a rest"
+    assert len(loads) == 2, "the model leaves memory while captions rest"
+
+
+def test_captions_never_load_on_a_struggling_mac():
+    class Fake:
+        def why(self): return "low_battery"
+    out = []
+    frames = [("sys", np.zeros(1600, np.float32))] * 5
+    assert live_compact.run_both(frames, lambda: 1 / 0, "m", lambda k, p: out.append((k, p)), rest=Fake()) == 0
+    assert [(k, p["code"]) for k, p in out] == [("LIVE_STATUS", "low_battery")] * 2
 
 
 def test_captions_that_rest_mid_sentence_keep_the_words_already_shown():

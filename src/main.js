@@ -575,6 +575,10 @@ recording.on('stopped', ({ recordingId, reason, warning }) => {
   }
 });
 
+recording.on('warning', ({ recordingId, message }) => {
+  notify({ title: 'Cora', body: message, icon: ICON_PATH }, { level: 'warning', recordingId });
+});
+
 // The opened Microphone is not the chosen one at start, or it changed
 // mid-call: the session supplies the text; recording carries on regardless.
 recording.on('device', ({ recordingId, notice }) => {

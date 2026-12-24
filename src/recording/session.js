@@ -252,6 +252,8 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
       onSpeaker(ev.name);
     } else if (liveEvent) {
       if (h.live) feedLive(h.live, ev);
+    } else if (ev.type === 'warning') {
+      events.emit('warning', { recordingId, message: ev.message });
     } else if (ev.type === 'device') {
       // A helper prints MIC_DEVICE when it opens the mic; every later line
       // from the same helper is a reopen (unplugged, switched): a reconnect.

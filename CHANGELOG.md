@@ -7,7 +7,10 @@
 - If Cora ever crashes, recording stops and its background service ends with it. Before, the recorder could go on with no app on screen, and the leftover service kept Cora from starting again.
 - **Names keep up on a busy Mac.** During a call Cora reads only the app the call is in, reads just the part of the window that shows the people when reading all of it is slow, and gives the call app time in between.
 - **Long calls stay light.** A caption now draws one line instead of every line since the call began, and the meeting page rebuilds only what changed.
-- Captions made on this Mac rest while it is hot and come back a minute after it cools; the recording goes on. On Macs they are too heavy for they are greyed out, with the reason.
+- **What others said stays in step with you.** When a busy Mac dropped a moment of the call's sound, or macOS sent none, everything after it moved earlier: by the end of a 35-minute call, almost 8 minutes. Lines then went to whoever was speaking at the wrong time. Missing sound is now kept as silence, and sound the Mac cannot save yet waits its turn.
+- **Light when your Mac needs it.** While macOS slows the processor, the Mac is hot, or the battery is low (20%, or 10% while charging), captions made on this Mac stop, free their memory and say why; they return after a minute of calm. The recording goes on, and transcription and notes on this Mac use two cores.
+- Recording starts before captions load, says so if a slow Mac cannot start it within 8 seconds, and gets a minute instead of 15 seconds to finish its file.
+- On Macs that captions are too heavy for, they are greyed out, with the reason.
 - **The live transcript shows the latest lines, earlier ones on request.** Memory no longer climbs by hundreds of MB over a call of several hours.
 - **Reading names from a browser call costs far less.** The script that reads the call page is prepared once, not for every look.
 - **Updates must come from the same signer.** Cora refuses an update that is not signed with the certificate it was itself signed with.

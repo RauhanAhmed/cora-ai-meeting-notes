@@ -128,10 +128,11 @@ LINE_MAX_S = 12.0
 
 
 def speech_threads() -> int:
-    """Two while you are on a call, else half the cores, at most four: on a
+    """Two while you are on a call or the Mac struggles, else half the cores, at most four: on a
     6-core Intel Mac, all six take twice the processor time of two, for 1.6x the speed."""
+    import power
     import run_meter
-    return 2 if run_meter.call_live() else min(4, max(2, threads() // 2))
+    return 2 if run_meter.call_live() or power.strain() else min(4, max(2, threads() // 2))
 
 
 def _ask_worker(ask: dict[str, Any]) -> dict[str, Any]:
@@ -233,9 +234,11 @@ class LlamaText:
             from llama_cpp import Llama
             release_speech()  # transcription is over; both together crowd a 16 GB Mac
             file = _gguf(self.model_id)
+            import power
+            cores = 2 if power.strain() else threads()
             with ai_trace.span("model_load", "model.load", provider=self.trace_provider, model=self.model_id):
-                self._model = Llama(model_path=str(file), n_ctx=self.CONTEXT, n_threads=threads(),
-                                    n_threads_batch=threads(), n_gpu_layers=0, verbose=False)
+                self._model = Llama(model_path=str(file), n_ctx=self.CONTEXT, n_threads=cores,
+                                    n_threads_batch=cores, n_gpu_layers=0, verbose=False)
         return self._model
 
     def complete(self, prompt: str, *, system: str, max_tokens: int, trace: str) -> tuple[str, dict[str, Any]]:

@@ -303,9 +303,19 @@ final class LiveFeed {
         var pos = nextPos ?? 0
         if let seconds = seconds {
             let stamped = canceller.position(atSeconds: seconds)
-            if nextPos == nil || abs(stamped - pos) > 800 { pos = stamped }
+            // The engine counts samples to tell the time: audio that never came is silence to it.
+            while stamped - pos > 800 {
+                let missing = [Float](repeating: 0, count: min(1600, stamped - pos))
+                place(missing, at: pos, canceller)
+                pos += missing.count
+            }
+            if pos - stamped > 800 { pos = stamped }
         }
         nextPos = pos + samples.count
+        place(samples, at: pos, canceller)
+    }
+
+    private func place(_ samples: [Float], at pos: Int, _ canceller: EchoCanceller) {
         if track == "sys" {
             write(samples)
             canceller.reference(samples, at: pos)
@@ -457,7 +467,8 @@ final class EchoCanceller {
     // Stats for LIVE_STATUS "stopped" (counts only).
     private var farIn = 0.0, farOut = 0.0, farBlocks = 0
 
-    init() {
+    init(origin: Double? = nil) {
+        self.origin = origin
         let p = EchoCanceller.partitions, size = 2 * EchoCanceller.n
         forward = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(size), .FORWARD)!
         inverse = vDSP_DFT_zop_CreateSetup(forward, vDSP_Length(size), .INVERSE)!
@@ -691,12 +702,142 @@ func liveStoppedStatus(dropped: Double, canceller: EchoCanceller?) -> [String: A
     return payload
 }
 
+// MARK: - One track of the recording
+//
+// The file has no notion of a gap: buffers are laid end to end, so audio that is
+// missing (macOS sent none, or the writer was not ready) would pull everything
+// after it forward, out of step with the other track and the speaker timeline.
+// So a gap becomes silence, and audio the writer cannot take yet waits here.
+final class TrackWriter {
+    static let slack = 0.05            // seconds; less is clock jitter
+    static let maxWaiting = 60.0       // seconds of audio kept while the writer is not ready
+    private enum Piece { case audio(CMSampleBuffer), silence(from: CMTime, frames: Int, format: CMAudioFormatDescription) }
+
+    private let name: String
+    private let input: AVAssetWriterInput
+    private let lock = NSLock()        // everything below
+    private var end = CMTime.invalid   // where the track ends, waiting pieces included
+    private var waiting: [Piece] = []
+    private var waitingSeconds = 0.0
+    private var finished = false
+    private var filled = 0.0, longest = 0.0, refused = 0.0
+
+    init(name: String, input: AVAssetWriterInput) { self.name = name; self.input = input }
+
+    /// `start`: the recording's first moment, for the track's first buffer.
+    func append(_ buffer: CMSampleBuffer, start: CMTime) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished, let format = CMSampleBufferGetFormatDescription(buffer),
+              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee, asbd.mSampleRate > 0 else { return }
+        let pts = CMSampleBufferGetPresentationTimeStamp(buffer), rate = CMTimeScale(asbd.mSampleRate)
+        let frames = CMSampleBufferGetNumSamples(buffer)
+        guard pts.isValid, frames > 0 else { return }
+        drain()
+        let seconds = Double(frames) / asbd.mSampleRate
+        guard waitingSeconds + seconds <= Self.maxWaiting else { refused += seconds; return }   // becomes silence below, later
+        if !end.isValid { end = CMTimeMinimum(start, pts) }
+        let gap = CMTimeSubtract(pts, end).seconds
+        // This track's clock runs fast: over hours that adds up, so one buffer (20 ms) goes now and then.
+        if gap < -Self.slack && gap > -1 { return }
+        if gap > Self.slack {
+            let missing = Int(gap * asbd.mSampleRate)
+            waiting.append(.silence(from: end, frames: missing, format: format))
+            end = CMTimeAdd(end, CMTime(value: CMTimeValue(missing), timescale: rate))
+            filled += gap
+            longest = max(longest, gap)
+        }
+        end = CMTimeAdd(end, CMTime(value: CMTimeValue(frames), timescale: rate))
+        if waiting.isEmpty && input.isReadyForMoreMediaData {
+            input.append(buffer)
+        } else if let copy = Self.copy(buffer) {   // capture has few buffers of its own: never hold on to one
+            waiting.append(.audio(copy))
+            waitingSeconds += seconds
+        }
+        drain()
+    }
+
+    /// Writes what is still waiting (at most `timeout` seconds) and ends the track.
+    func finish(timeout: TimeInterval) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while true {
+            let done: Bool = lock.withLock { drain(); return waiting.isEmpty }
+            if done || Date() >= deadline { break }
+            usleep(5000)
+        }
+        lock.withLock {
+            finished = true
+            input.markAsFinished()
+            if filled > 0 || refused > 0 || waitingSeconds > 0 {
+                printLine(String(format: "%@ track: %.1fs without audio kept as silence (longest %.1fs); %.1fs could not be written in time.",
+                                 name, filled, longest, refused + waitingSeconds))
+            }
+        }
+    }
+
+    private func drain() {
+        var written = 0
+        while written < waiting.count, input.isReadyForMoreMediaData {
+            switch waiting[written] {
+            case .audio(let buffer):
+                input.append(buffer)
+                waitingSeconds = max(0, waitingSeconds - CMSampleBufferGetDuration(buffer).seconds)
+                written += 1
+            case .silence(let from, let frames, let format):
+                let rate = CMAudioFormatDescriptionGetStreamBasicDescription(format)!.pointee.mSampleRate
+                let now = min(frames, Int(rate))   // a second at a time: a long gap takes no memory
+                guard let silence = Self.makeSilence(format: format, frames: now, at: from) else { written += 1; continue }
+                input.append(silence)
+                if now == frames { written += 1; continue }
+                waiting[written] = .silence(from: CMTimeAdd(from, CMTime(value: CMTimeValue(now), timescale: CMTimeScale(rate))),
+                                            frames: frames - now, format: format)
+            }
+        }
+        if written > 0 { waiting.removeFirst(written) }
+        if waiting.isEmpty { waitingSeconds = 0 }
+    }
+
+    private static func copy(_ buffer: CMSampleBuffer) -> CMSampleBuffer? {
+        guard let format = CMSampleBufferGetFormatDescription(buffer), let source = CMSampleBufferGetDataBuffer(buffer) else { return nil }
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateContiguous(allocator: kCFAllocatorDefault, sourceBuffer: source, blockAllocator: kCFAllocatorDefault,
+                                            customBlockSource: nil, offsetToData: 0, dataLength: CMBlockBufferGetDataLength(source),
+                                            flags: kCMBlockBufferAlwaysCopyDataFlag, blockBufferOut: &block) == kCMBlockBufferNoErr,
+              let data = block else { return nil }
+        return sample(data, format, CMSampleBufferGetNumSamples(buffer), CMSampleBufferGetPresentationTimeStamp(buffer))
+    }
+
+    static func makeSilence(format: CMAudioFormatDescription, frames: Int, at pts: CMTime) -> CMSampleBuffer? {
+        guard let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee, asbd.mBytesPerFrame > 0 else { return nil }
+        let planes = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0 ? Int(asbd.mChannelsPerFrame) : 1
+        let length = frames * Int(asbd.mBytesPerFrame) * planes
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: length,
+                                                 blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+                                                 dataLength: length, flags: kCMBlockBufferAssureMemoryNowFlag,
+                                                 blockBufferOut: &block) == kCMBlockBufferNoErr,
+              let data = block,
+              CMBlockBufferFillDataBytes(with: 0, blockBuffer: data, offsetIntoDestination: 0, dataLength: length) == kCMBlockBufferNoErr
+        else { return nil }
+        return sample(data, format, frames, pts)
+    }
+
+    private static func sample(_ data: CMBlockBuffer, _ format: CMAudioFormatDescription, _ frames: Int, _ pts: CMTime) -> CMSampleBuffer? {
+        var out: CMSampleBuffer?
+        guard CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: kCFAllocatorDefault, dataBuffer: data,
+                                                                   formatDescription: format, sampleCount: frames,
+                                                                   presentationTimeStamp: pts, packetDescriptions: nil,
+                                                                   sampleBufferOut: &out) == noErr else { return nil }
+        return out
+    }
+}
+
 @available(macOS 13.0, *)
 class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBufferDelegate {
     var assetWriter: AVAssetWriter!
-    var micInput: AVAssetWriterInput!
-    var sysInput: AVAssetWriterInput!
-    var sessionStarted = false
+    var micTrack: TrackWriter!
+    var sysTrack: TrackWriter!
+    var sessionStart: CMTime?             // (lock) the recording's first moment
     let lock = NSLock()
     
     var captureSession: AVCaptureSession!
@@ -704,21 +845,15 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
     var isMicMuted = false
 
     // Microphone in use. Session configuration and reconnect run on
-    // sessionQueue. `lock` guards the writer session (start, finish) for
-    // both delegate queues; mic-track appends and the reconnect padding run
-    // under `micLock` only, so a long silence pad never stalls the
-    // system-audio delegate. Lock order: lock, then micLock.
+    // sessionQueue. `lock` guards the writer session's start for both delegate
+    // queues; each TrackWriter has its own lock, so one never stalls the other.
     let requestedDeviceID: String?
     let sessionQueue = DispatchQueue(label: "VoiceCoach.MicSessionQueue")
-    let micLock = NSLock()
     var currentMicDevice: AVCaptureDevice?
     var currentMicInput: AVCaptureDeviceInput?
     var stopping = false
     var reconnecting = false
     var reattachedAfterErrorAt: Date?     // (sessionQueue) last same-device reattach on a session error
-    var inputsFinished = false            // (lock + micLock to write) writer inputs marked finished
-    var padNextMicBuffer = false          // (micLock) fill the reconnect gap with silence
-    var lastMicEnd = CMTime.invalid       // (micLock) end time of the last mic buffer written
     var observers: [NSObjectProtocol] = []
 
     // Live transcript taps (nil until --live or LIVE_START). See LiveFeed.
@@ -726,21 +861,27 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
     var liveMic: LiveFeed?                // (liveLock)
     var liveSys: LiveFeed?                // (liveLock)
     var echoCanceller: EchoCanceller?     // (liveLock)
+    var liveAtLaunch: LiveConfig?         // started once the recording itself is running
+    var liveStarting = false              // (liveLock) one start per recording
     var liveClosed = false                // (liveLock) stopping: no engine may start any more
 
     init(requestedDeviceID: String?, live: LiveConfig? = nil) {
         self.requestedDeviceID = requestedDeviceID
         super.init()
-        if let live = live { startLive(live) }
+        liveAtLaunch = live
     }
 
     /// Starts the live engines, at launch or while recording (LIVE_START). The
     /// file being written is not involved. The engines are spawned outside the
     /// lock, so the capture queues never wait for them. Not reentrant: launch,
     /// then only the stdin reader.
-    func startLive(_ live: LiveConfig) {
-        guard liveLock.withLock({ liveMic == nil && !liveClosed }) else { return }
-        let canceller = live.echoCancel ? EchoCanceller() : nil
+    /// `origin`: the captions' time zero (host seconds); nil = the first audio they get.
+    func startLive(_ live: LiveConfig, origin: Double? = nil) {
+        guard liveLock.withLock({ () -> Bool in
+            defer { liveStarting = true }
+            return !liveStarting && !liveClosed
+        }) else { return }
+        let canceller = live.echoCancel ? EchoCanceller(origin: origin) : nil
         let mic = LiveFeed(track: "mic", canceller: canceller)
         let sys = LiveFeed(track: "sys", canceller: canceller)
         if live.engineArgs.contains(SharedEngine.flag) {
@@ -816,7 +957,6 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
             reconnecting = true
             print("Microphone lost (\(reason)); reopening \(retry == nil ? "the system default input" : "it, else the system default input").")
             fflush(stdout)
-            micLock.lock(); padNextMicBuffer = true; micLock.unlock()
             reconnectMic(attempt: 0, retry: retry)
         }
     }
@@ -857,7 +997,7 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
         })
     }
 
-    func start(url: URL) async throws {
+    func openWriter(url: URL) throws {
         // Use .mov because it handles multi-track audio much better than .m4a
         assetWriter = try AVAssetWriter(url: url, fileType: .mov)
 
@@ -869,17 +1009,27 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
         ]
         
         // Track 1: Microphone
-        micInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+        let micInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
         micInput.expectsMediaDataInRealTime = true
         if assetWriter.canAdd(micInput) { assetWriter.add(micInput) }
         
         // Track 2: System Audio
-        sysInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+        let sysInput = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
         sysInput.expectsMediaDataInRealTime = true
         if assetWriter.canAdd(sysInput) { assetWriter.add(sysInput) }
         
+        micTrack = TrackWriter(name: "Mic", input: micInput)
+        sysTrack = TrackWriter(name: "Call", input: sysInput)
         assetWriter.startWriting()
-        
+    }
+
+    func start(url: URL) async throws {
+        try openWriter(url: url)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [self] in
+            guard lock.withLock({ sessionStart == nil }) else { return }
+            printLine("CAPTURE_WARNING: No sound has arrived yet, so nothing is recorded so far. A slow Mac can need a moment; watch for the level bars to move.")
+        }
+
         // 1. Setup Mic via AVCaptureSession
         captureSession = AVCaptureSession()
         let micOpened = sessionQueue.sync { openInitialMic() }
@@ -943,6 +1093,9 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
             fflush(stdout)
         }
         RunLoop.main.add(levelTimer, forMode: .common)
+
+        // The recording first: loading a caption model on a slow Mac must not hold it up.
+        if let live = liveAtLaunch { startLive(live, origin: lock.withLock { sessionStart?.seconds }) }
     }
 
     private func dbfs(_ rms: Float) -> Float {
@@ -952,6 +1105,7 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
     
     func stop() async {
         sessionQueue.sync { stopping = true }
+        guard micTrack != nil else { return }   // stopped before anything was opened
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         captureSession?.stopRunning()
         // If stopCapture throws (SCStream can fail here for reasons unrelated
@@ -967,13 +1121,8 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
             fflush(stdout)
         }
 
-        lock.withLock {
-            micLock.withLock {
-                inputsFinished = true
-                micInput.markAsFinished()
-                sysInput.markAsFinished()
-            }
-        }
+        micTrack.finish(timeout: 15)
+        sysTrack.finish(timeout: 15)
 
         await assetWriter.finishWriting()
         print("Spike A: Recording stopped gracefully. Writer status: \(assetWriter.status.rawValue), error: \(String(describing: assetWriter.error))")
@@ -998,7 +1147,7 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
         if isMicMuted {
             silenceBuffer(sampleBuffer)
         }
-        writeBuffer(sampleBuffer, to: micInput, source: "Mic")
+        writeBuffer(sampleBuffer, to: micTrack, source: "Mic")
         liveLock.withLock { liveMic }?.push(sampleBuffer)
     }
 
@@ -1015,7 +1164,7 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
     // SCStream (System) Delegate
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .audio else { return }
-        writeBuffer(sampleBuffer, to: sysInput, source: "Sys")
+        writeBuffer(sampleBuffer, to: sysTrack, source: "Sys")
         liveLock.withLock { liveSys }?.push(sampleBuffer)
     }
     
@@ -1100,95 +1249,19 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
         }
     }
 
-    func writeBuffer(_ buffer: CMSampleBuffer, to input: AVAssetWriterInput, source: String) {
+    func writeBuffer(_ buffer: CMSampleBuffer, to track: TrackWriter, source: String) {
         checkAudioLevel(buffer, source: source)
-        lock.lock()
-        guard assetWriter.status == .writing, !inputsFinished else { lock.unlock(); return }
-        if !sessionStarted {
-            let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
-            assetWriter.startSession(atSourceTime: pts)
-            sessionStarted = true
-            print("Session timeline anchored by \(source) track.")
-            fflush(stdout)
+        let start: CMTime? = lock.withLock {
+            guard assetWriter.status == .writing else { return nil }
+            if sessionStart == nil {
+                let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
+                assetWriter.startSession(atSourceTime: pts)
+                sessionStart = pts
+                printLine("Session timeline anchored by \(source) track.")
+            }
+            return sessionStart
         }
-        guard source == "Mic" else {
-            if input.isReadyForMoreMediaData { input.append(buffer) }
-            lock.unlock()
-            return
-        }
-        lock.unlock()
-        writeMicBuffer(buffer)
-    }
-
-    /// Appends a mic buffer, first padding a reconnect gap with silence.
-    /// Runs on the mic delegate queue under `micLock` only: waiting for the
-    /// writer while padding delays mic buffers, never the system track.
-    private func writeMicBuffer(_ buffer: CMSampleBuffer) {
-        micLock.lock()
-        defer { micLock.unlock() }
-        guard !inputsFinished else { return }
-        let pts = CMSampleBufferGetPresentationTimeStamp(buffer)
-        if padNextMicBuffer {
-            padNextMicBuffer = false
-            padMicGap(until: pts, like: buffer)
-        }
-        let duration = CMSampleBufferGetDuration(buffer)
-        lastMicEnd = duration.isValid ? CMTimeAdd(pts, duration) : pts
-        if micInput.isReadyForMoreMediaData {
-            micInput.append(buffer)
-        }
-    }
-
-    /// Writes zero PCM on the mic track from the end of the last mic buffer
-    /// up to `end`, in `template`'s format, so the mic and system tracks stay
-    /// time-aligned across a reconnect. Called with `micLock` held (never
-    /// `lock`), on the mic delegate queue.
-    private func padMicGap(until end: CMTime, like template: CMSampleBuffer) {
-        guard lastMicEnd.isValid, end.isValid,
-              let format = CMSampleBufferGetFormatDescription(template),
-              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
-              asbd.mSampleRate > 0, asbd.mBytesPerFrame > 0 else { return }
-        let gapSeconds = CMTimeGetSeconds(CMTimeSubtract(end, lastMicEnd))
-        guard gapSeconds > 0.01 else { return }
-
-        let rate = asbd.mSampleRate
-        let nonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
-        let bytesPerFrame = Int(asbd.mBytesPerFrame) * (nonInterleaved ? Int(asbd.mChannelsPerFrame) : 1)
-        var remaining = Int(gapSeconds * rate)
-        var written = 0
-        var cursor = lastMicEnd
-        while remaining > 0 {
-            let frames = min(remaining, Int(rate))   // at most 1 s per buffer
-            guard let silence = makeSilence(format: format, frames: frames, bytesPerFrame: bytesPerFrame, at: cursor) else { break }
-            // Real-time inputs drop buffers when not ready; give the writer a
-            // short while so the padding is not lost.
-            var waited = 0
-            while !micInput.isReadyForMoreMediaData && waited < 200 { usleep(1000); waited += 1 }
-            guard micInput.isReadyForMoreMediaData, micInput.append(silence) else { break }
-            written += frames
-            remaining -= frames
-            cursor = CMTimeAdd(cursor, CMTime(value: CMTimeValue(frames), timescale: CMTimeScale(rate)))
-        }
-        print(String(format: "Microphone gap padded with %.2fs of silence.", Double(written) / rate))
-        fflush(stdout)
-    }
-
-    private func makeSilence(format: CMAudioFormatDescription, frames: Int, bytesPerFrame: Int, at pts: CMTime) -> CMSampleBuffer? {
-        let length = frames * bytesPerFrame
-        var block: CMBlockBuffer?
-        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: length,
-                                                 blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
-                                                 dataLength: length, flags: kCMBlockBufferAssureMemoryNowFlag,
-                                                 blockBufferOut: &block) == kCMBlockBufferNoErr,
-              let data = block,
-              CMBlockBufferFillDataBytes(with: 0, blockBuffer: data, offsetIntoDestination: 0, dataLength: length) == kCMBlockBufferNoErr
-        else { return nil }
-        var sample: CMSampleBuffer?
-        guard CMAudioSampleBufferCreateReadyWithPacketDescriptions(allocator: kCFAllocatorDefault, dataBuffer: data,
-                                                                   formatDescription: format, sampleCount: frames,
-                                                                   presentationTimeStamp: pts, packetDescriptions: nil,
-                                                                   sampleBufferOut: &sample) == noErr else { return nil }
-        return sample
+        if let start = start { track.append(buffer, start: start) }
     }
 }
 
@@ -1215,6 +1288,8 @@ guard #available(macOS 13.0, *) else {
 //                                                run only the echo canceller over 16 kHz mono WAVs as
 //                                                fast as possible, write the result, print one
 //                                                AEC_STATS line (test seam)
+//   dual-capture --gap-test <outFile>            no capture: 40 s with a beep on both tracks every 5 s, the
+//                                                call side full of holes and drifting, through the real writer (test seam)
 var positionalArgs: [String] = []
 var deviceArg: String?
 var listDevicesMode = false
@@ -1225,6 +1300,7 @@ var liveEnginePath: String?
 var liveEngineArgs: [String] = []
 var echoCancel = true
 var aecTestMode = false
+var gapTestMode = false
 let args = CommandLine.arguments
 var argIndex = 1
 while argIndex < args.count {
@@ -1248,6 +1324,8 @@ while argIndex < args.count {
         echoCancel = false
     } else if arg == "--aec-test" {
         aecTestMode = true
+    } else if arg == "--gap-test" {
+        gapTestMode = true
     } else {
         positionalArgs.append(arg)
     }
@@ -1306,6 +1384,44 @@ func runAECTest(_ positionalArgs: [String]) -> Int32 {
 }
 
 if aecTestMode { exit(runAECTest(positionalArgs)) }
+
+func runGapTest(_ path: String) async throws {
+    let rate = 48000, size = 960   // 20 ms, as macOS hands it over
+    var asbd = AudioStreamBasicDescription(mSampleRate: Double(rate), mFormatID: kAudioFormatLinearPCM,
+                                           mFormatFlags: kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked | kAudioFormatFlagIsNonInterleaved,
+                                           mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+    var format: CMAudioFormatDescription?
+    CMAudioFormatDescriptionCreate(allocator: nil, asbd: &asbd, layoutSize: 0, layout: nil, magicCookieSize: 0, magicCookie: nil,
+                                   extensions: nil, formatDescriptionOut: &format)
+    try? FileManager.default.removeItem(atPath: path)
+    let recorder = DualRecorder(requestedDeviceID: nil)
+    try recorder.openWriter(url: URL(fileURLWithPath: path))
+    func block(_ n: Int, early: Int = 0) -> CMSampleBuffer? {
+        guard let buffer = TrackWriter.makeSilence(format: format!, frames: size, at: CMTime(value: CMTimeValue(n * size - early), timescale: CMTimeScale(rate))) else { return nil }
+        if n % 250 < 10, let data = CMSampleBufferGetDataBuffer(buffer) {   // 0.2 s of 1 kHz
+            var raw: UnsafeMutablePointer<Int8>?
+            CMBlockBufferGetDataPointer(data, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: nil, dataPointerOut: &raw)
+            raw?.withMemoryRebound(to: Float.self, capacity: size * 2) { p in
+                for i in 0..<size * 2 { p[i] = 0.5 * sin(Float(i % size) * 2 * .pi * 1000 / Float(rate)) }
+            }
+        }
+        return buffer
+    }
+    for n in 0..<2000 {
+        if let mic = block(n) { recorder.writeBuffer(mic, to: recorder.micTrack, source: "Mic") }
+        let hole = n < 150 || (n >= 520 && n < 730) || (n >= 1010 && n < 1240 && n % 3 == 0)
+        // From 30 s on, the call track's clock runs fast.
+        if !hole, let call = block(n, early: max(0, n - 1500) * 40) { recorder.writeBuffer(call, to: recorder.sysTrack, source: "Sys") }
+    }
+    await recorder.stop()
+}
+
+if gapTestMode {
+    Task {
+        do { try await runGapTest(positionalArgs.first ?? ""); exit(0) } catch { print("Failed: \(error)"); exit(1) }
+    }
+    RunLoop.main.run()
+}
 
 /// LIVE_START {"engine": path?, "args": [..], "env": {..}}: captions turned on while recording.
 func liveStartConfig(_ json: String) -> LiveConfig? {
