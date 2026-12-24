@@ -181,3 +181,18 @@ test('a window hidden for a while may be let go; reopening in time, or a new win
   await clock.advance(5000);
   assert.equal(rested.length, 1, 'not while quitting');
 });
+
+test('a window kept once (something typed) is tried again while it stays hidden', async () => {
+  const { fakeClock } = require('./fakes');
+  const clock = fakeClock();
+  let tries = 0;
+  const bar = createMenuBar({ settings: { get: async () => true, set: async () => {} }, notify() {}, clock, restAfterMs: 1000, rest: () => { tries += 1; } });
+  const win = fakeWindow();
+  bar.attachWindow(win);
+  win.hide();
+  await clock.advance(3000);
+  assert.equal(tries, 3);
+  win.show();
+  await clock.advance(5000);
+  assert.equal(tries, 3, 'not while it is open');
+});

@@ -55,11 +55,20 @@ function createMenuBar({ dock = null, loginItems = null, settings, notify, log =
     win.on('show', () => { clock.clearTimeout(restTimer); if (dock) dock.show(); });
     win.on('hide', () => {
       clock.clearTimeout(restTimer);
-      if (rest && !fullQuit) restTimer = clock.setTimeout(() => { if (win === window && hasWindow() && !win.isVisible()) rest(win); }, restAfterMs);
+      if (rest && !fullQuit) restLater(window);
       if (dock && !fullQuit) dock.hide();
       if (!fullQuit) showNoticeOnce();
     });
     win.on('closed', () => { if (win === window) { win = null; clock.clearTimeout(restTimer); } });
+  }
+
+  // Tried again while the window stays hidden: main keeps it when something typed would be lost.
+  function restLater(window) {
+    restTimer = clock.setTimeout(() => {
+      if (win !== window || !hasWindow() || win.isVisible()) return;
+      rest(win);
+      restLater(window);
+    }, restAfterMs);
   }
 
   function hasWindow() { return Boolean(win && !win.isDestroyed()); }
