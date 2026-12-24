@@ -100,7 +100,11 @@ pub fn serve_page(path: &str) -> tauri::http::Response<Vec<u8>> {
 }
 
 fn allowed(url: &str) -> bool {
-    url.starts_with(PAGES) || DASHBOARD.get().is_some_and(|d| url.starts_with(d.as_str())) || url == "about:blank"
+    url.starts_with(PAGES) || DASHBOARD.get().is_some_and(|d| on_dashboard(d, url)) || url == "about:blank"
+}
+/// `dashboard` ends in "/". Setup and the classic look are asked for without it.
+fn on_dashboard(dashboard: &str, url: &str) -> bool {
+    url.starts_with(dashboard) || url == dashboard.trim_end_matches('/')
 }
 fn open_outside(url: &str) -> Result<(), String> {
     if !(url.starts_with("https://") || url.starts_with("x-apple.systempreferences:")) {
@@ -327,4 +331,20 @@ pub fn op(op: &str, a: &Value) -> Answer {
         _ => return Err(format!("unknown call ui.{op}")),
     }
     Ok(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_dashboard;
+
+    #[test]
+    fn setup_and_both_looks_open_and_nothing_else_does() {
+        let d = "http://127.0.0.1:8765/";
+        for page in ["http://127.0.0.1:8765", "http://127.0.0.1:8765/", "http://127.0.0.1:8765/v2/"] {
+            assert!(on_dashboard(d, page), "{page}");
+        }
+        for other in ["http://127.0.0.1:87650", "http://127.0.0.1:8765.example.com/", "http://127.0.0.1:8765@example.com", "http://127.0.0.1:876", "https://example.com/"] {
+            assert!(!on_dashboard(d, other), "{other}");
+        }
+    }
 }
