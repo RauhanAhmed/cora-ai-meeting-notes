@@ -165,6 +165,20 @@ pub fn save_panel(title: &str, folder: &str, name: &str) -> Option<String> {
     panel.URL()?.path().map(|p| p.to_string())
 }
 
+/// Hands a message to a page as data for one fixed function. As a new script each, WebKit kept
+/// every one of them: some 4 KB per caption, all call long.
+pub fn deliver(view: *mut std::ffi::c_void, channel: &str, args: &str) {
+    let view = view as *mut AnyObject;
+    let (channel, args) = (NSString::from_str(channel), NSString::from_str(args));
+    let arguments = NSDictionary::from_slices(&[ns_string!("channel"), ns_string!("args")], &[&*channel, &*args]);
+    unsafe {
+        let world: Retained<AnyObject> = msg_send![class!(WKContentWorld), pageWorld];
+        let _: () = msg_send![view, callAsyncJavaScript: ns_string!("window.__coraDeliver && __coraDeliver(channel, JSON.parse(args))"),
+            arguments: &*arguments, inFrame: std::ptr::null::<AnyObject>(), inContentWorld: &*world,
+            completionHandler: None::<&block2::DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>>];
+    }
+}
+
 // ---- page dialogs: Tauri's web view leaves alert(), confirm() and prompt() unanswered ----------
 type Obj = *mut AnyObject;
 fn message(s: Obj) -> String {

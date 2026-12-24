@@ -246,9 +246,8 @@ pub fn op(op: &str, a: &Value) -> Answer {
             window(a)?.navigate(url.parse().map_err(|_| "bad address")?).map_err(e)?;
         }
         "win.send" => {
-            // `<` is escaped so no text can end a script; the two separators are not allowed in one.
-            let args = a["args"].to_string().replace('<', "\\u003c").replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
-            window(a)?.eval(format!("window.__coraDeliver && __coraDeliver({}, {args})", a["channel"])).map_err(e)?;
+            let (channel, args) = (s("channel"), a["args"].to_string());
+            window(a)?.with_webview(move |v| mac::deliver(v.inner(), &channel, &args)).map_err(e)?;
         }
         "win.run" => window(a)?.eval_with_callback(s("code"), move |v| {
             tell(json!({ "type": "reply", "id": reply, "value": serde_json::from_str::<Value>(&v).unwrap_or(Value::Null) }));
