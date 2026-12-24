@@ -121,3 +121,13 @@ def test_an_owner_is_someone_on_the_call_and_a_condition_is_no_decision():
     assert ["unassigned" in t for t in tasks[:3]] == [True, False, True]
     assert "Owner: Ravi Nair" in tasks[1] and "Owner: Ravi Nair" in tasks[-1]
     assert "None noted" in notes["decisions_md"]
+
+
+def test_a_line_both_tracks_caught_is_noted_once_and_the_same_promise_later_again():
+    notes = quick_notes(turns(
+        ("00:05", "You", "Thanks, I will order the lanterns tomorrow."),
+        ("00:06", "Participant", "Thanks I will order the lanterns tomorrow."),
+        ("09:00", "Asha Verma", "Thanks, I will order the lanterns tomorrow."),
+    ))
+    assert notes["action_items_md"].count("lanterns") == 2
+    assert "Owner: You" in notes["action_items_md"] and "Owner: Asha Verma" in notes["action_items_md"]
