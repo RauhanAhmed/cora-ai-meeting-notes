@@ -74,7 +74,7 @@ if (window.electronAPI) {
       isPaused = (state === 'paused');
       const dot = document.getElementById('liveDot');
       const pauseBtn = document.getElementById('btnPause');
-      if (dot) dot.classList.toggle('paused', isPaused);
+      if (dot) { dot.classList.toggle('paused', isPaused); dot.classList.toggle('on', state === 'recording'); }
       setIcon(pauseBtn, isPaused ? 'play' : 'pause', isPaused ? 'Resume recording' : 'Pause recording');
       if (pauseBtn) pauseBtn.title = isPaused ? 'Resume recording' : 'Pause recording';
     });

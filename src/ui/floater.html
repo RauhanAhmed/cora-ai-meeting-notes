@@ -55,9 +55,11 @@
       height: 7px;
       border-radius: 50%;
       background: #f04444;
-      animation: pulse 1.6s infinite;
       flex-shrink: 0;
     }
+    /* Only while recording: the bar's window exists hidden the rest of the time,
+       and an animation there kept the graphics process at a quarter of a core. */
+    .pulse-dot.on { animation: pulse 1.6s infinite; }
     .pulse-dot.paused {
       background: #e0a23a;
       animation: none;
