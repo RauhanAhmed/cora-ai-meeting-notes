@@ -197,9 +197,9 @@ test('real adapter: speaker-watch is told when the audio file starts', async () 
 test('mic-watch: the apps on the microphone are passed on, and one that dies is started again', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cora-mic-'));
   const bin = path.join(dir, 'mic-watch');
-  fs.writeFileSync(bin, '#!/bin/sh\necho "MIC_APPS com.a.b,com.c.d"\necho "MIC_APPS "\nexit 3\n', { mode: 0o755 });
+  fs.writeFileSync(bin, '#!/bin/sh\necho "MIC_APPS com.a.b,com.c.d"\necho "MIC_APPS "\necho "SOUND_APPS com.e.f"\nexit 3\n', { mode: 0o755 });
   const seen = [];
-  const stop = startMicWatch(bin, { onMicOn() {}, onMicOff() {}, onMicApps: (a) => seen.push(a) }, { retryMs: [20] });
+  const stop = startMicWatch(bin, { onMicOn() {}, onMicOff() {}, onMicApps: (a) => seen.push(a), onSoundApps: (a) => assert.deepEqual(a, ['com.e.f']) }, { retryMs: [20] });
   for (let i = 0; i < 200 && seen.length < 4; i++) await new Promise((r) => setTimeout(r, 20));
   stop();
   fs.rmSync(dir, { recursive: true, force: true });

@@ -83,3 +83,45 @@ def test_a_recording_stopped_before_it_had_a_file_does_not_stay_on_processing(mo
     assert vmp.archive_recording(name) == vmp.EXIT_NO_INPUT
     row = db.get_recording(name)
     assert row["status"] == "failed" and "before any sound" in row["metadata"]["processing_failure"]["message"]
+
+
+def test_a_run_cut_off_by_a_quit_is_found_at_the_next_start_and_not_for_ever():
+    import db
+    db.init_db()
+    def add(rec_id, diarization="{}"):
+        with db.get_db() as conn:
+            conn.execute("INSERT OR REPLACE INTO recordings (id, folder_path, recorded_at, metadata, diarization) "
+                         "VALUES (?, '/x', ?, '{}', ?)", (rec_id, rec_id, diarization))
+            conn.commit()
+    for rec_id in ("run-b", "run-a", "run-ended", "run-unasked"):
+        add(rec_id)
+    add("run-has-transcript", '{"segments": [1]}')
+    ours = lambda: [i for i in db.unfinished_runs() if i.startswith("run-")]
+    db.mark_run("run-b")                  # archived, its turn had not come
+    for rec_id in ("run-a", "run-ended", "run-has-transcript"):
+        db.mark_run(rec_id)
+        db.mark_run(rec_id, started=True)
+    db.clear_run("run-ended")
+    assert ours() == ["run-a", "run-b"]
+    db.mark_run("run-a", started=True)
+    assert ours() == ["run-a", "run-b"]
+    db.mark_run("run-a", started=True)    # the third start that did not end
+    assert ours() == ["run-b"]
+
+
+def test_a_run_is_marked_only_while_it_runs_and_only_with_the_usual_choices(monkeypatch, tmp_path):
+    import db
+    from api.routes import recordings as routes
+    db.init_db()
+    seen = []
+    monkeypatch.setattr(routes, "safe_folder", lambda rec_id: tmp_path / rec_id)
+    monkeypatch.setattr(db, "mark_run", lambda rec_id, started=False: seen.append(("mark", rec_id, started)))
+    monkeypatch.setattr(db, "clear_run", lambda rec_id: seen.append(("clear", rec_id)))
+    def broken(*args):
+        raise RuntimeError
+    monkeypatch.setattr(routes, "_run_processing", broken)
+    for path, extra in (("/api/process-recording", {}), ("/api/process-recording", {"processing": {"mode": "local"}}),
+                        ("/api/process-recording", {"engine": "gemini"}), ("/api/local-process", {})):
+        with pytest.raises(RuntimeError):
+            routes._process_recording(None, path, {"id": "r1", **extra})
+    assert seen == [("mark", "r1", True)] + [("clear", "r1")] * 4

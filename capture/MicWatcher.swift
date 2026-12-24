@@ -50,7 +50,7 @@ func emit(_ running: Bool) {
 @available(macOS 14.2, *)
 final class MicApps {
     private var watched: Set<AudioObjectID> = []
-    private var last: String?
+    private var last: [String: String] = [:]
     private var pending = false
 
     private static func address(_ selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
@@ -64,8 +64,8 @@ final class MicApps {
         guard AudioObjectGetPropertyData(system, &address, 0, nil, &size, &ids) == noErr else { return [] }
         return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
-    private func usesMic(_ id: AudioObjectID) -> Bool {
-        var address = Self.address(kAudioProcessPropertyIsRunningInput), on: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
+    private func runs(_ selector: AudioObjectPropertySelector, _ id: AudioObjectID) -> Bool {
+        var address = Self.address(selector), on: UInt32 = 0, size = UInt32(MemoryLayout<UInt32>.size)
         return AudioObjectGetPropertyData(id, &address, 0, nil, &size, &on) == noErr && on != 0
     }
     private func bundle(_ id: AudioObjectID) -> String {
@@ -82,14 +82,19 @@ final class MicApps {
     private func refresh() {
         let ids = processes()
         for id in ids where !watched.contains(id) {
-            var address = Self.address(kAudioProcessPropertyIsRunningInput)
-            AudioObjectAddPropertyListenerBlock(id, &address, DispatchQueue.main) { [weak self] _, _ in self?.soon() }
+            for selector in [kAudioProcessPropertyIsRunningInput, kAudioProcessPropertyIsRunningOutput] {
+                var address = Self.address(selector)
+                AudioObjectAddPropertyListenerBlock(id, &address, DispatchQueue.main) { [weak self] _, _ in self?.soon() }
+            }
         }
         watched = Set(ids)   // a listener ends with its process
-        let line = Set(ids.filter(usesMic).map(bundle)).filter { !$0.isEmpty && !$0.contains(",") }.sorted().joined(separator: ",")
-        if line == last { return }
-        last = line
-        print("MIC_APPS \(line)")
+        for (name, selector) in [("MIC_APPS", kAudioProcessPropertyIsRunningInput), ("SOUND_APPS", kAudioProcessPropertyIsRunningOutput)] {
+            let apps = ids.filter { runs(selector, $0) }.map(bundle)
+            let line = Set(apps).filter { !$0.isEmpty && !$0.contains(",") }.sorted().joined(separator: ",")
+            if line == last[name] { continue }
+            last[name] = line
+            print("\(name) \(line)")
+        }
         fflush(stdout)
     }
     func start() {

@@ -2,6 +2,7 @@
 //
 // Interface
 //   queue.enqueue(recordingId)       idempotent while that id is pending
+//                                    { archived: true } leaves out the archive step
 //   queue.status(recordingId) -> { state, attempts, error, code } | null
 //     state: 'queued' | 'archiving' | 'processing' | 'retrying' | 'done' | 'failed'
 //     error: a user-facing message (never a server body, stderr or transcript)
@@ -166,12 +167,12 @@ function createProcessingQueue({ archive, api, clock, retryDelaysMs = [5000, 300
     pump();
   }
 
-  function enqueue(id) {
+  function enqueue(id, { archived = false } = {}) {
     if (!id) return;
     const existing = jobs.get(id);
     if (existing && existing.state !== 'done' && existing.state !== 'failed') return;
     jobs.delete(id);
-    const job = { id, state: 'queued', step: 'archive', attempts: 0, error: null, code: null, recording: null, enqueuedAt: clock.now() };
+    const job = { id, state: 'queued', step: archived ? 'process' : 'archive', attempts: 0, error: null, code: null, recording: null, enqueuedAt: clock.now() };
     jobs.set(id, job);
     publish(job);
     pump();

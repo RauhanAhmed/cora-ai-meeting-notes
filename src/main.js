@@ -650,6 +650,9 @@ async function resumeLeftRecordings() {
       await backendApi.setStatus(id, 'processing').catch(() => {});
       processingQueue.enqueue(id);
     }
+    const { ids: cutOff = [] } = JSON.parse(await fetchJson('/api/recordings/unfinished'));
+    if (cutOff.length) console.log(`[Cora queue] ${cutOff.length} recording(s) cut off while processing; starting again`);
+    for (const id of cutOff) processingQueue.enqueue(id, { archived: true });
   } catch (err) {
     console.error('[Cora queue] could not look for recordings left from last time:', err && err.message);
   }
@@ -1143,6 +1146,7 @@ app.whenReady().then(async () => {
       callDetection.onMicOff();
     },
     onMicApps: (apps) => callDetection.onMicApps(apps),
+    onSoundApps: (apps) => callDetection.onSoundApps(apps),
   });
 
   stopMeetingWatcher = callDetection.start();

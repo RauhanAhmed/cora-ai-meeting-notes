@@ -82,6 +82,7 @@ function parseHelperLine(raw) {
   if (line === 'STATUS: MIC_UNMUTED') return { type: 'muteStatus', muted: false };
   if (line === 'MIC_ON') return { type: 'micOn' };
   if (line === 'MIC_OFF') return { type: 'micOff' };
+  if (/^SOUND_APPS( |$)/.test(line)) return { type: 'soundApps', apps: line.slice(10).trim().split(',').filter(Boolean) };
   if (/^MIC_APPS( |$)/.test(line)) return { type: 'micApps', apps: line.slice(8).trim().split(',').filter(Boolean) };
   return null;
 }
@@ -249,11 +250,11 @@ function listAudioDevices(captureBin, { timeoutMs = LIST_TIMEOUT_MS } = {}) {
   });
 }
 
-// mic-watch: MIC_ON / MIC_OFF / MIC_APPS lines -> callbacks. One that ends is started again, later each
+// mic-watch: MIC_ON / MIC_OFF / MIC_APPS / SOUND_APPS lines -> callbacks. One that ends is started again, later each
 // time it does so soon: without it no call is noticed at once. Returns a stop function.
 const MIC_WATCH_RETRY_MS = [1000, 5000, 30000, 120000];
 
-function startMicWatch(binPath, { onMicOn, onMicOff, onMicApps = () => {} }, { retryMs = MIC_WATCH_RETRY_MS } = {}) {
+function startMicWatch(binPath, { onMicOn, onMicOff, onMicApps = () => {}, onSoundApps = () => {} }, { retryMs = MIC_WATCH_RETRY_MS } = {}) {
   let proc = null;
   let rl = null;
   let timer = null;
@@ -289,6 +290,7 @@ function startMicWatch(binPath, { onMicOn, onMicOff, onMicApps = () => {} }, { r
       if (ev.type === 'micOn') onMicOn();
       else if (ev.type === 'micOff') onMicOff();
       else if (ev.type === 'micApps') onMicApps(ev.apps);
+      else if (ev.type === 'soundApps') onSoundApps(ev.apps);
     });
   }
   run();

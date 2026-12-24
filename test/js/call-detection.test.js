@@ -538,3 +538,87 @@ test('a call that ends while paused ends the Recording it started; a later one i
   later.watcher().onEnded();
   assert.deepEqual(later.stopped, []);
 });
+
+// ---- the apps macOS says play sound (SOUND_APPS): Teams, Webex, WhatsApp, FaceTime, Discord ----
+
+const TEAMS = ['com.microsoft.teams2'];
+function teamsCall({ prompted = true } = {}) {
+  const h = harness();
+  h.cd.onMicApps(TEAMS);
+  h.cd.onSoundApps([...TEAMS, 'com.spotify.client']);
+  if (prompted) h.lastNotification().emit('action');
+  h.cd.onRecordingStarted();
+  h.state.capturing = true;
+  return h;
+}
+
+test('leaving a Teams call stops the Recording the prompt started, half a minute after its sound closes', async () => {
+  const h = teamsCall();
+  h.cd.onMicApps([]);
+  h.cd.onSoundApps(['com.spotify.client']);
+  await h.clock.advance(29000);
+  h.cd.onSoundApps([]);   // another app's sound changes nothing
+  assert.deepEqual(h.stopped, []);
+  await h.clock.advance(1000);
+  assert.deepEqual(h.stopped, ['meeting-ended']);
+  assert.equal(h.shown.filter((n) => n.title === 'Cora is still recording').length, 0);
+});
+
+test('muted in a Teams call goes on, unasked, and the end is still seen', async () => {
+  const h = teamsCall();
+  h.cd.onMicApps([]);
+  await h.clock.advance(1800000);
+  assert.deepEqual(h.stopped, []);
+  assert.equal(h.shown.filter((n) => n.title === 'Cora is still recording').length, 0);
+  h.cd.onSoundApps([]);
+  await h.clock.advance(20000);
+  h.cd.onSoundApps(TEAMS);   // only a change of headset
+  await h.clock.advance(60000);
+  h.cd.onMicApps(TEAMS); h.cd.onMicApps([]);
+  assert.deepEqual(h.stopped, []);
+  h.cd.onSoundApps([]);
+  await h.clock.advance(30000);
+  assert.deepEqual(h.stopped, ['meeting-ended']);
+});
+
+test('an app that closes its sound during a call, or never opened it, is only asked about', async () => {
+  const gaps = teamsCall();
+  gaps.cd.onSoundApps([]);
+  await gaps.clock.advance(8000);
+  gaps.cd.onSoundApps(TEAMS);
+  gaps.cd.onMicApps([]); gaps.cd.onSoundApps([]);
+  const silent = harness();
+  silent.cd.onMicApps(TEAMS);
+  silent.lastNotification().emit('action');
+  silent.cd.onRecordingStarted();
+  silent.state.capturing = true;
+  silent.cd.onMicApps([]);
+  for (const h of [gaps, silent]) {
+    for (let i = 0; i < 30; i++) await h.clock.advance(5000);
+    assert.deepEqual(h.stopped, []);
+    assert.equal(h.shown.filter((n) => n.title === 'Cora is still recording').length, 1);
+  }
+});
+
+test('a Recording started by hand is never stopped by a call app closing its sound; the user is asked', async () => {
+  const h = teamsCall({ prompted: false });
+  h.cd.onMicApps([]); h.cd.onSoundApps([]);
+  await h.clock.advance(60000);
+  assert.deepEqual(h.stopped, []);
+  assert.equal(h.shown.filter((n) => n.title === 'Cora is still recording').length, 1);
+});
+
+test('a Teams call left while the Recording is paused ends it; stopped by hand, nothing more happens', async () => {
+  const paused = teamsCall();
+  paused.state.capturing = false; paused.state.paused = true;
+  paused.cd.onMicApps([]); paused.cd.onSoundApps([]);
+  await paused.clock.advance(30000);
+  assert.deepEqual(paused.stopped, ['meeting-ended']);
+  const byHand = teamsCall();
+  byHand.cd.onMicApps([]);
+  byHand.state.capturing = false; byHand.cd.onRecordingStopped();
+  byHand.cd.onSoundApps([]);
+  byHand.state.capturing = true;   // the next one, started by hand
+  await byHand.clock.advance(120000);
+  assert.deepEqual(byHand.stopped, []);
+});

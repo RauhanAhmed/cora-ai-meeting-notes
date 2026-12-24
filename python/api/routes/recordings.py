@@ -38,6 +38,11 @@ def get_api_dashboard(req, path: str, query: dict) -> None:
     return req.send_json(dashboard_payload())
 
 
+@route("GET", '/api/recordings/unfinished')
+def get_api_recordings_unfinished(req, path: str, query: dict) -> None:
+    return req.send_json({"ids": db.unfinished_runs()})
+
+
 @route("GET", '/api/recording')
 def get_api_recording(req, path: str, query: dict) -> None:
     rec_id = query.get("id", [""])[0]
@@ -355,7 +360,14 @@ def _process_recording(req, path: str, body: dict) -> None:
         raise NoAudioError() from None
     import active_runs
     with active_runs.running(folder.name):  # shown as Processing at once; a second click is refused
-        return _run_processing(req, path, body, folder)
+        # Taken up at the next start if Cora quits meanwhile. Not a run with choices of its own: it
+        # would be repeated with the usual ones, which may send to a provider this one did not.
+        if path == "/api/process-recording" and not body.get("engine") and "processing" not in body:
+            db.mark_run(folder.name, started=True)
+        try:
+            return _run_processing(req, path, body, folder)
+        finally:
+            db.clear_run(folder.name)
 
 
 def _run_processing(req, path: str, body: dict, folder: Path) -> None:

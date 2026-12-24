@@ -692,6 +692,7 @@ def archive_recording(recording_id: str) -> int:
         "processed_at": dt.datetime.now().astimezone().isoformat(),
     }
     db.set_setting("state", state)
+    db.mark_run(Path(folder).name)   # the Processing queue comes to it next
     print(f"Saved: {folder}", flush=True)
     return 0
 
