@@ -140,7 +140,7 @@ def worker(tmp_path, monkeypatch):
 
 def test_speech_runs_in_a_low_priority_process_that_is_kept_then_ended(worker, monkeypatch):
     first = local_engine.transcribe_compact(worker(1), ["Asha"], "m")
-    assert first["segments"] == [{"start": 0.0, "end": 0.9, "text": "namaste ji"}] and first["language"] == "hi"
+    assert first["segments"] == [{"start": 0.1, "end": 0.9, "text": "namaste ji"}] and first["language"] == "hi"
     threads, nice = first["text"].split()[-2:]
     assert int(threads) == local_engine.speech_threads() and int(nice) >= 10
     pid = local_engine._worker.pid
@@ -162,3 +162,13 @@ def test_a_bad_clip_or_a_crash_does_not_end_transcription(worker, capsys):
     with pytest.raises(RuntimeError, match="stopped unexpectedly"):
         local_engine.transcribe_compact(worker(4), [], "m")
     assert local_engine.transcribe_compact(worker(1), [], "m")["segments"], "a new process takes over"
+
+
+def test_a_clip_that_opens_with_silence_starts_its_first_line_on_the_speech():
+    import numpy as np
+    tone = lambda s: (np.sin(np.arange(int(s * 16000)) / 8) * 9000).astype("<i2").tobytes()
+    quiet = lambda s: b"\0\0" * int(s * 16000)
+    chime_then_speech = tone(1) + quiet(4) + tone(3)
+    assert local_engine._speech_start(chime_then_speech, 5.6) == 5.0
+    assert local_engine._speech_start(tone(3), 0.7) == 0.0
+    assert local_engine._speech_start(quiet(3), 1.5) == 1.5 and local_engine._speech_start(b"", 0.0) == 0.0

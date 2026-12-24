@@ -189,6 +189,7 @@ def transcribe_compact(audio_path: Path, terms: list[str], model_id: str) -> dic
     import wave
     with wave.open(str(audio_path), "rb") as clip:
         duration = clip.getnframes() / 16000
+        pcm = clip.readframes(clip.getnframes())
     if duration < 0.1:  # nothing to hear
         return {"language": None, "text": "", "segments": []}
     with _speech_lock:
@@ -199,8 +200,30 @@ def transcribe_compact(audio_path: Path, terms: list[str], model_id: str) -> dic
     segments = lines_from_words(words) if words else [
         {"start": 0.0, "end": duration, "text": result["text"].strip()}] if result["text"].strip() else []
     if segments:
-        segments[0]["start"] = 0.0  # clips start on speech; streaming models time their first word late
+        segments[0]["start"] = _speech_start(pcm, segments[0]["start"])
     return {"language": result["language"], "text": result["text"], "segments": segments}
+
+
+def _speech_start(pcm: bytes, word_at: float) -> float:
+    """Where the speech that holds a clip's first word begins: streaming models time that
+    word late, and a clip can open with a silence or a chime long before it."""
+    import numpy as np
+    sound = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+    steps = len(sound) // 1600   # 0.1 s
+    if not steps:
+        return 0.0
+    level = 20 * np.log10(np.sqrt((sound[:steps * 1600].reshape(steps, 1600) ** 2).mean(axis=1)) + 1e-7)
+    loud = level > max(-55.0, float(level.max()) - 35)
+    at = min(steps - 1, int(word_at * 10))
+    start, quiet = None, 0
+    for i in range(at, -1, -1):
+        if loud[i]:
+            start, quiet = i, 0
+        else:
+            quiet += 1
+            if start is not None and quiet >= SENTENCE_PAUSE_S * 10 or start is None and quiet > 15:
+                break
+    return word_at if start is None else min(word_at, start / 10)
 
 
 def lines_from_words(words: list[tuple[float, float, str]]) -> list[dict[str, Any]]:

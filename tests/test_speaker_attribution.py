@@ -153,7 +153,7 @@ def test_the_call_on_loudspeakers_is_not_you():
     sides = speakers.track_sides([mic, call])
     assert speakers.side_of(sides, 0, 12) == "Participant" and "me" not in sides[:123]
     assert speakers.side_of(sides, 13, 17) == "You"
-    assert speakers.side_of(sides, 12.4, 12.9) is None
+    assert speakers.side_of(sides, 12.4, 12.9) == "Participant", "the end of their echo, or their last word timed late"
     assert len(speakers.voice_changes([], [mic, call])) == 1
 
 
@@ -174,3 +174,21 @@ def test_when_every_tile_mark_was_junk_the_others_were_not_all_seen(monkeypatch)
     call = track((LOUD, 400))
     turns, everyone = speakers.settle_timeline([turn("Asha Verma", 0, 400)], track((-100.0, 400)), call)
     assert turns == [] and everyone is False
+
+
+def test_a_word_timed_late_goes_to_whoever_was_just_heard_and_a_silent_one_never_to_a_full_name():
+    sides = [None] * 100 + ["call"] * 9 + [None] * 40
+    assert speakers.side_of(sides, 11.2, 11.5) == "Participant", "speech models time short words late"
+    assert speakers.side_of(sides, 12.5, 12.8) is None
+    assert speakers.louder_side([[-70.0] * 20, [-60.0] * 20], 0.5, 1.0) == "Participant"
+    assert speakers.louder_side([[-60.0] * 20, [-140.0] * 20], 0.5, 1.0) == "You"
+
+
+def test_your_own_voice_coming_back_through_their_loudspeaker_is_still_you():
+    sides = ["me"] * 9 + ["call"] * 9 + [None] * 4
+    tiles = [{"speaker_name": "Me Myself", "is_self": True, "start_sec": 0.0, "end_sec": 2.2},
+             {"speaker_name": "Ravi Nair", "is_self": False, "start_sec": 1.6, "end_sec": 9.0}]
+    assert speakers.both_heard(sides, 0, 2.2) and speakers.side_of(sides, 0, 2.2) == "Participant"
+    assert speakers.attribute_speaker(0, 2.2, tiles, "Participant", "Ravi Nair", True) == ("You", "tiles")
+    assert speakers.attribute_speaker(0, 2.2, tiles[1:], "Participant", "Ravi Nair", True) == ("Ravi Nair", "tiles")
+    assert not speakers.both_heard(["call"] * 20 + ["me"] * 3, 0, 2.3)
