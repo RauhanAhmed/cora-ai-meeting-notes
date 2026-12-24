@@ -89,4 +89,9 @@ AudioObjectAddPropertyListenerBlock(
 
 print("Mic watcher started.")
 fflush(stdout)
+// If Cora itself is gone (a crash), finish as after a normal stop: never go on with no app on screen.
+let cora = DispatchSource.makeProcessSource(identifier: getppid(), eventMask: .exit, queue: .main)
+cora.setEventHandler { exit(0) }
+cora.resume()
+
 RunLoop.main.run()

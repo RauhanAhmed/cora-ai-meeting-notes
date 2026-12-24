@@ -1119,4 +1119,9 @@ let timer = Timer.scheduledTimer(withTimeInterval: SpeakerTracker.scanInterval, 
     scanMeetingApps()
 }
 RunLoop.current.add(timer, forMode: .default)
+// If Cora itself is gone (a crash), finish as after a normal stop: never go on with no app on screen.
+let cora = DispatchSource.makeProcessSource(identifier: getppid(), eventMask: .exit, queue: .main)
+cora.setEventHandler { kill(getpid(), SIGINT) }
+cora.resume()
+
 RunLoop.current.run()
