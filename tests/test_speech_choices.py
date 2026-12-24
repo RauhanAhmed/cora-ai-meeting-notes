@@ -198,3 +198,21 @@ def test_a_resting_engine_decodes_nothing_and_says_so(monkeypatch):
         ("mic", "paused", "hot"), ("sys", "paused", "hot"), ("mic", "running", None), ("sys", "running", None)]
     final = [p for k, p in out if k == "LIVE_FINAL"]
     assert len(final) == 1 and final[0]["start"] >= 4.2, "times stay right after a rest"
+
+
+def test_captions_that_rest_mid_sentence_keep_the_words_already_shown():
+    lines = []
+    engine = live_compact.StreamLive("sys", FakeStream, lambda kind, payload: lines.append((kind, payload)))
+    wave = np.sin(np.arange(1600) / 3).astype(np.float32) * 0.2
+    for _ in range(30):
+        engine.feed(wave)
+    shown = [p for k, p in lines if k == "LIVE_PARTIAL"][-1]
+    engine.drop()
+    kind, final = lines[-1]
+    assert (kind, final["seg"], final["text"]) == ("LIVE_FINAL", shown["seg"], shown["text"])
+    engine.drop()
+    assert lines[-1] == (kind, final), "nothing open, nothing said"
+    for _ in range(30):
+        engine.feed(wave)
+    after = [p for k, p in lines if k == "LIVE_PARTIAL"][-1]
+    assert after["seg"] > shown["seg"] and after["start"] >= final["end"]
