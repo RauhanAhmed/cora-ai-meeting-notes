@@ -131,8 +131,9 @@ function processingBanner(r){
   if(r.analysis_stage === 'failed') return `<div class="error-box" role="alert">${esc(r.failure?.message || 'Processing did not finish.')}${canRetry(r) ? ` <button type="button" class="btn sm" data-retry="${esc(r.id)}">Retry</button>` : ''}</div>`;
   if(r.analysis_stage === 'needs_diarization' && r.audio_url) return `<div class="block rec-actions"><span>This meeting is recorded but has no transcript or notes yet.</span> <button type="button" class="btn sm" data-retry="${esc(r.id)}">Process now</button></div>`;
   if(r.analysis_stage === 'processing') return '<p class="muted"><span class="spin"></span> Processing — the notes and transcript appear here when it finishes.</p>';
-  if(r.continuation_status) return `<p class="muted"><span class="spin"></span> ${r.continuation_status === 'recording' ? 'Recording more audio for this meeting…' : 'Processing the added audio…'}</p>`;
-  return '';
+  const failed = (r.continuation_failures || []).map(f => `<div class="error-box" role="alert">The recording you added could not be processed. ${esc(f.message || '')} ${canRetry({ failure: f })
+    ? `<button type="button" class="btn sm" data-retry="${esc(f.id)}">Retry</button>` : `<button type="button" class="btn sm" data-dismiss-addition="${esc(f.id)}">OK</button>`}</div>`).join('');
+  return failed + (r.continuation_status === 'processing' ? '<p class="muted"><span class="spin"></span> Processing the added audio…</p>' : '');
 }
 
 function notesTab(r){
@@ -242,9 +243,11 @@ function propertyRows(r){
 }
 
 function liveBar(r){
-  if(!(r.analysis_stage === 'recording' || r.analysis_stage === 'paused')) return '';
-  return `<div class="block rec-actions" id="liveBar"><span class="status recording">${r.analysis_stage === 'recording' ? '<i class="rec-dot"></i>Recording' : 'Paused'}</span>
-    ${r.analysis_stage === 'recording' ? '<button type="button" class="btn sm" data-rec="pause">Pause</button>' : '<button type="button" class="btn sm" data-rec="resume">Resume</button>'}
+  const adding = r.continuation_status === 'recording';
+  if(!(adding || r.analysis_stage === 'recording' || r.analysis_stage === 'paused')) return '';
+  const on = adding ? store.recording !== 'paused' : r.analysis_stage === 'recording';
+  return `<div class="block rec-actions" id="liveBar"><span class="status recording">${on ? '<i class="rec-dot"></i>Recording' : 'Paused'}${adding ? ' more for this meeting' : ''}</span>
+    ${on ? '<button type="button" class="btn sm" data-rec="pause">Pause</button>' : '<button type="button" class="btn sm" data-rec="resume">Resume</button>'}
     <button type="button" class="btn sm danger" data-rec="stop">Stop</button><button type="button" class="btn sm" data-snap>Snip the screen</button></div>`;
 }
 
@@ -252,7 +255,8 @@ function drawMeeting(){
   const r = mt.record; const host = $('#page'); if(!r || !host) return;
   assignVoices(r);
   setCrumb([{ label: 'Home', go: 'home', params: { folder: '' } }, ...(r.folder_id && folderName(r.folder_id) ? [{ label: folderName(r.folder_id), go: 'home', params: { folder: r.folder_id } }] : []), { label: r.title || 'Untitled meeting' }]);
-  $('#topActions').innerHTML = (PENDING.has(r.analysis_stage) ? '' : '<button type="button" class="btn sm" data-open-menu="export" aria-haspopup="menu">Export</button> ')
+  $('#topActions').innerHTML = (canContinue(r) ? '<button type="button" class="btn sm" data-meeting-cmd="continue" title="Record more and add it to this meeting"><i class="rec-dot"></i>Continue recording</button> ' : '')
+    + (PENDING.has(r.analysis_stage) ? '' : '<button type="button" class="btn sm" data-open-menu="export" aria-haspopup="menu">Export</button> ')
     + '<button type="button" class="ib" id="meetingMenu" data-open-menu aria-haspopup="menu" aria-label="More actions" title="More actions">' + glyph('more') + '</button>';
   host.innerHTML = `<article class="doc">
     <h1 class="title${(r.title || '').length > 70 ? ' long' : ''}" id="meetingTitle" contenteditable="true" role="textbox" aria-label="Meeting title" spellcheck="false">${esc(r.title || '')}</h1>
@@ -312,6 +316,7 @@ async function renderMeeting(host, params = {}){
   if(mt.id !== id || shell.page !== 'meeting' || shell.params.id !== id) return;
   Object.assign(mt, fresh);
   mt.notesBaseline = mt.record.notes || '';
+  lastStage = stageKey(mt.record);
   setSurfaceContext(() => ({ context: 'recording', id: mt.id, rows: mt.rows }));
   setSelectionProvider(() => mt.selected);
   confirmState.onChange = reloadMeeting;
@@ -324,11 +329,11 @@ definePage('meeting', { title: 'Meeting', render: renderMeeting });
 
 // Keep a live or processing meeting fresh as the polled list changes.
 let lastStage = null;
+const stageKey = row => row ? `${row.analysis_stage}|${row.title}|${row.duration_seconds}|${row.continuation_status}|${(row.continuation_failures || []).map(f => f.id)}|${store.recording}` : null;
 onStoreChange(() => {
   if(shell.page !== 'meeting' || !mt.record) return;
-  const row = meetingById(mt.id);
-  const key = row ? `${row.analysis_stage}|${row.title}|${row.duration_seconds}|${row.continuation_status}` : null;
-  if(key && key !== lastStage){ const first = lastStage === null; lastStage = key; if(!first) reloadMeeting().catch(() => {}); }
+  const key = stageKey(meetingById(mt.id));
+  if(key && key !== lastStage){ lastStage = key; reloadMeeting().catch(() => {}); }
 });
 document.addEventListener('pagechange', () => { lastStage = null; if(shell.page !== 'meeting'){ mt.id = null; mt.record = null; drawSelectionBar(); } });
 
@@ -362,7 +367,8 @@ function meetingMenuItems(){
     ['rename', 'Rename'],
     ...(pending ? [] : [['copy-id', 'Copy meeting ID'], ...EXPORT_ITEMS]),
     ['hr'],
-    ...(pending ? [] : [['resummarize', 'Re-summarize…'], ['continue', 'Add to this meeting (record more)']]),
+    ...(pending ? [] : [['resummarize', 'Re-summarize…']]),
+    ...(canContinue(r) ? [['continue', 'Continue recording (add to this meeting)']] : []),
     ['key-phrases', 'Improve transcript spelling…'],
     ['open-folder', 'Open folder in Finder'],
     ['participants', 'Participants'], ['timeline', 'Speaker timeline'], ['processing', 'Processing history'],
@@ -474,6 +480,12 @@ addEventListener('click', async event => {
   if(t.closest('[data-write-notes]')){ mt.writing = true; drawTab(); $('#notepadText')?.focus(); return; }
   const tabGo = t.closest('[data-tab-go]');
   if(tabGo){ mt.tab = tabGo.dataset.tabGo; drawTabs(); drawTab(); return; }
+  if(t.closest('[data-dismiss-addition]')){
+    const child = t.closest('[data-dismiss-addition]').dataset.dismissAddition;
+    try{ await api('/api/recording/continuation-status', { method: 'POST', body: JSON.stringify({ id: mt.record.id, status: null, child_id: child }) }); await reloadMeeting(); }
+    catch(error){ toast(error.message, true); }
+    return;
+  }
   if(t.closest('[data-open-menu]')){ openMeetingMenu(t.closest('[data-open-menu]')); return; }
   const cmd = t.closest('[data-meeting-cmd]');
   if(cmd){ meetingCommand(cmd.dataset.meetingCmd); return; }

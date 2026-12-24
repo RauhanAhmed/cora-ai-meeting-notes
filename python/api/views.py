@@ -366,6 +366,8 @@ def recording_item(folder: Path | dict, detailed: bool = False, *,
     stage = recording_stage.stage(rec_data)
     if stage in ("needs_diarization", "failed") and active_runs.is_running(folder.name):
         stage = "processing"  # archived already, and a run is on it (or next in line)
+    additions = metadata.get("continuation_failures") or {}
+    retrying = [child for child in additions if active_runs.is_running(child)]
     languages = [segment.get("language") for segment in segments if segment.get("language")]
     plugin_data = plugin_host.payloads(rec_data)
     arch_info = metadata.get("archetype") or {}
@@ -400,7 +402,8 @@ def recording_item(folder: Path | dict, detailed: bool = False, *,
         # more audio" / "processing N more minutes" on top of the real
         # content here, instead of either hiding it or wiping it back to a
         # bare placeholder the way the top-level `status` column would.
-        "continuation_status": metadata.get("continuation_status"),
+        "continuation_status": metadata.get("continuation_status") or ("processing" if retrying else None),
+        "continuation_failures": [{"id": child, **failure} for child, failure in additions.items() if child not in retrying],
         "continuation_started_at": metadata.get("continuation_started_at"),
         "continuation_child_id": metadata.get("continuation_child_id"),
         "turn_count": len(segments),

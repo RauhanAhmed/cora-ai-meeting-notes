@@ -99,3 +99,28 @@ def test_live_audio_404s_with_no_source_file(port):
                                  status="processing")
     status, _ = request(port, "GET", "/api/recording/live-audio?id=rec_live_2")
     assert status == 404
+
+
+def test_a_failed_addition_is_shown_on_its_meeting_and_can_be_tried_again(port, finished_recording):
+    import active_runs
+    parent = finished_recording
+    db.create_pending_recording("meeting_add_1", "meeting_add_1", "2026-09-25T11:00:00", "processing", continues_recording_id=parent)
+    db.set_continuation_status(parent, "processing", child_id="meeting_add_1")
+    db.set_processing_failure("meeting_add_1", {"code": "model_failed", "message": "The model stopped.", "at": "now"})
+    item = next(i for i in views.all_recordings() if i["id"] == parent)
+    assert item["continuation_status"] is None and item["analysis_stage"] != "failed"
+    assert item["continuation_failures"] == [{"id": "meeting_add_1", "code": "model_failed", "message": "The model stopped."}]
+    with active_runs.running("meeting_add_1"):
+        again = next(i for i in views.all_recordings() if i["id"] == parent)
+        assert again["continuation_status"] == "processing" and again["continuation_failures"] == []
+    status, _ = request(port, "POST", "/api/recording/continuation-status", {"id": parent, "status": None, "child_id": "meeting_add_1"})
+    assert status == 200 and next(i for i in views.all_recordings() if i["id"] == parent)["continuation_failures"] == []
+
+
+def test_deleting_a_meeting_takes_its_unmerged_additions_along(finished_recording, tmp_path):
+    import deletion
+    folder = paths.RECORDINGS_DIR / f"add_{tmp_path.name}"
+    folder.mkdir()
+    db.create_recording(folder.name, str(folder), "", "2026-09-25T11:00:00", 5, 1, {"continues_recording_id": finished_recording})
+    deletion.delete_meeting(finished_recording, trash=tmp_path)
+    assert db.get_recording(folder.name) is None and not folder.exists() and (tmp_path / f"Cora {folder.name}").is_dir()

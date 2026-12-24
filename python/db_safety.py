@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
 import time
 from pathlib import Path
 
@@ -68,6 +69,28 @@ def copy_if_due(path: Path, now: float | None = None) -> bool:
     for old in copies(path)[KEEP:]:
         old.unlink(missing_ok=True)
     return True
+
+
+def erase_leftovers(path: Path) -> bool:
+    """SQLite keeps deleted text in the file's unused space, and in its -wal file, until something overwrites it.
+    Rebuild the file without it. False when another process kept it busy or the disk is full: what was deleted
+    is gone from the lists either way, and the next deletion tries again."""
+    if not path.is_file():
+        return True
+    try:
+        conn = sqlite3.connect(path, timeout=10)
+        try:
+            conn.execute("PRAGMA secure_delete=ON")
+            conn.execute("VACUUM")
+            busy = conn.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]
+        finally:
+            conn.close()
+    except sqlite3.Error as exc:
+        print(f"[deletion] could not clear {path.name}: {exc}", file=sys.stderr)
+        return False
+    if busy:
+        print(f"[deletion] {path.name} was busy; its log is cleared later", file=sys.stderr)
+    return not busy
 
 
 def forget_copies(path: Path) -> None:

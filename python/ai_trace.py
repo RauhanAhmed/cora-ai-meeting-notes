@@ -149,6 +149,7 @@ def _connect() -> sqlite3.Connection:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.executescript(_SCHEMA)
         _schema_ready = True
+    conn.execute("PRAGMA secure_delete=ON")  # what is deleted is overwritten, not only unlinked
     return conn
 
 
