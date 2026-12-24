@@ -594,7 +594,7 @@ function createDetector({ run = osascript, probe = null, probeBin = null, probeT
     async function tick() {
       if (stopped || running) return;
       ticks += 1;
-      if (relaxed() && ticks % 3) return;
+      if (relaxed() && !misses && ticks % 3) return; // a first miss is checked again at once
       running = true;
       try {
         const result = await check({ budgetMs: tickBudgetMs });

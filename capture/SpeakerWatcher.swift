@@ -429,21 +429,23 @@ struct TreeCopier {
 }
 
 /// The smallest part of a window that says all the window says about people. When a busy
-/// Mac answers slowly, reading only this keeps the names coming.
-func tilesPart(_ tree: TileNode, labels: LabelTrust) -> TileNode {
+/// Mac answers slowly, reading only this keeps the names coming. Nil for one person: their tile
+/// alone would hide whoever joins. Two copies of the people stay together: one may be stale.
+func tilesPart(_ tree: TileNode, labels: LabelTrust) -> TileNode? {
     let all = readTiles(tree, labels: labels)
+    guard all.people.count > 1 else { return nil }
     var part = tree
-    while let child = part.children.first(where: {
-        let r = readTiles($0, labels: labels)
-        return r.people == all.people && r.speaking == all.speaking && r.selfSpeaking == all.selfSpeaking
-    }) { part = child }
-    return part
+    while true {
+        let holding = part.children.filter { !readTiles($0, labels: labels).people.isEmpty }
+        guard holding.count == 1, readTiles(holding[0], labels: labels) == all else { return part }
+        part = holding[0]
+    }
 }
 
 /// Which app holds the call, so the others are left alone while it goes on, and which part of
 /// its window shows the people.
 struct CallPlace {
-    static let keep = 30.0, slowWalk = 0.5, wholeWindowEvery = 5.0
+    static let keep = 10.0, slowWalk = 0.5, wholeWindowEvery = 2.0
     var pid: pid_t? = nil
     var seenAt = -999.0
     var part: AXUIElement? = nil
@@ -457,6 +459,8 @@ struct CallPlace {
         if pid != app { part = nil; wholeAt = -999 }
         (pid, seenAt) = (app, now)
     }
+    /// The call's app shows no one any more: look at every app again at once.
+    mutating func lost(_ app: pid_t) { if pid == app { self = CallPlace() } }
     /// Only the people's part of the window, while reading all of it takes too long.
     func partToRead(_ candidate: pid_t, at now: Double) -> AXUIElement? {
         isCall(candidate, at: now) && now - wholeAt < Self.wholeWindowEvery ? part : nil
@@ -872,7 +876,7 @@ func isZoomMeetingWindowTitle(_ title: String) -> Bool {
 }
 
 /// A huddle is a part named for one that holds a "leave huddle" control. Every element is
-/// asked once, in one question, and what lies inside a button or a text is not asked at all.
+/// asked once, in one question, and outside a huddle what lies inside a button or a text is not asked at all.
 struct HuddleSearch<Node> {
     let read: (Node) -> (role: String, labels: [String], children: [Node])?
     var outOfTime: () -> Bool = { false }
@@ -887,7 +891,7 @@ struct HuddleSearch<Node> {
             $0.contains("huddle") && !$0.contains("start a huddle") && !$0.contains("start huddle") && !$0.contains("huddle history")
         }
         if named, labels.contains(where: { $0.contains("leave huddle") || $0.contains("leave the huddle") || $0.contains("end huddle") }) { return true }
-        if Self.leaves.contains(role) { return false }
+        if !named && Self.leaves.contains(role) { return false }
         return children.contains { found(in: $0, inside: named, depth: depth + 1) }
     }
 }
@@ -951,6 +955,7 @@ func scanMeetingApps() {
             AXUIElementSetAttributeValue(axApp, "AXManualAccessibility" as CFString, true as CFTypeRef)
         }
         var largestTree = 0
+        var windowsWithPeople = 0
 
         if let part = callPlace.partToRead(app.processIdentifier, at: now) {
             AXUIElementSetMessagingTimeout(part, 0.5)
@@ -992,8 +997,10 @@ func scanMeetingApps() {
             callPlace.saw(app.processIdentifier, tiles, at: now)
             if slow, !tiles.people.isEmpty {
                 callPlace.labels = labelTrust(app: appName, title: title)
-                (callPlace.part, callPlace.wholeAt) = (tilesPart(tree, labels: callPlace.labels).element, elapsedSeconds())
+                (callPlace.part, callPlace.wholeAt) = (tilesPart(tree, labels: callPlace.labels)?.element, elapsedSeconds())
             } else { callPlace.part = nil }
+            windowsWithPeople += 1
+            if windowsWithPeople > 1 { callPlace.part = nil }   // one part cannot speak for two windows
             if dumpingThisPass { dumpTree(tree, labels: appName == "zoom.us") }
             if let cleanTitle = extractMeetingTitle(from: title, appName: appName) { emitMeetingTitleOnce(cleanTitle) }
             for (name, isSelf) in tiles.people { found.add(name, isSelf: isSelf, speaking: tiles.speaking.contains(name)) }
@@ -1008,6 +1015,7 @@ func scanMeetingApps() {
             source = isBrowser ? "Browser meeting" : appName
             break
         }
+        callPlace.lost(app.processIdentifier)
     }
 
     // The user goes by one name whatever the app calls them ("You", "Asha (me)").
@@ -1033,6 +1041,7 @@ func scanMeetingApps() {
 func runProbe() -> Never {
     let started = Date()
     probeDeadline = started.addingTimeInterval(1.2)
+    AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), 1)   // for every element; the default is 6 s
     var zoomMeeting = false
     var slackHuddle = false
     var untrusted = !AXIsProcessTrusted()
@@ -1042,7 +1051,6 @@ func runProbe() -> Never {
         let isSlack = name.localizedCaseInsensitiveCompare("Slack") == .orderedSame
         if !isZoom && !isSlack { continue }
         let axApp = AXUIElementCreateApplication(app.processIdentifier)
-        AXUIElementSetMessagingTimeout(axApp, 1)   // the default is 6 s, far past the deadline
         var windowsVal: AnyObject?
         let result = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsVal)
         if result == .apiDisabled { untrusted = true; continue }
@@ -1155,8 +1163,20 @@ if CommandLine.arguments.contains("--self-test") {
     precondition(!place.isCall(7, at: 2))                             // names alone do not make a call
     tiles.add("Asha", isSelf: false, speaking: true)
     place.saw(7, tiles, at: 1)
-    precondition(place.isCall(7, at: 30) && !place.isCall(8, at: 30) && !place.isCall(7, at: 32))
+    precondition(place.isCall(7, at: 10) && !place.isCall(8, at: 10) && !place.isCall(7, at: 12))
     precondition(place.partToRead(7, at: 2) == nil)
+    place.lost(8)
+    precondition(place.isCall(7, at: 2))
+    place.lost(7)
+    precondition(!place.isCall(7, at: 2))
+    precondition(huddle(n("AXWindow", "Huddle with Asha", [n("AXButton", "", [n("AXGroup", "Leave huddle")])])))
+    func tile(_ who: String) -> TileNode {
+        var node = n("AXCell", "", [n("AXButton", "\(who)’s profile")]); node.classes = ["p-huddle_peer_tile"]; return node
+    }
+    let grid = n("AXList", "grid", [tile("Asha Verma"), tile("Ravi Rao")])
+    precondition(tilesPart(n("AXWindow", "", [n("AXGroup"), n("AXGroup", "", [grid])]), labels: .none)?.label == "grid")
+    precondition(tilesPart(n("AXWindow", "", [n("AXGroup", "", [tile("Asha Verma")])]), labels: .none) == nil)
+    precondition(tilesPart(n("AXWindow", "both", [grid, grid]), labels: .none)?.label == "both")
     print("Speaker watcher parser checks passed")
     exit(0)
 }
@@ -1205,9 +1225,9 @@ let timer = Timer.scheduledTimer(withTimeInterval: SpeakerTracker.scanInterval, 
     guard Date() >= restUntil else { return }
     let from = Date()
     scanMeetingApps()
-    // A slow scan means the call app is struggling: leave it as long to itself, up to half a second.
-    let took = Date().timeIntervalSince(from)
-    if took > SpeakerTracker.scanInterval / 2 { restUntil = Date().addingTimeInterval(min(took, 0.5)) }
+    // Back-to-back scans would leave a struggling call app no time of its own; a scan that fits
+    // its half second keeps the full pace, since every sample missed can be a word misnamed.
+    if Date().timeIntervalSince(from) > SpeakerTracker.scanInterval { restUntil = Date().addingTimeInterval(0.2) }
 }
 RunLoop.current.add(timer, forMode: .default)
 // If Cora itself is gone (a crash), finish as after a normal stop: never go on with no app on screen.
