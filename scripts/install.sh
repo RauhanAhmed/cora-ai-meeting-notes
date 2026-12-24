@@ -126,7 +126,8 @@ ditto "$mnt/$APP_NAME.app" "$TARGET" || die "copy failed (disk full?)"
 xattr -dr com.apple.quarantine "$TARGET" 2>/dev/null || true
 
 say "Installed $APP_NAME $VERSION"
-FETCH="$TARGET/Contents/Resources/app.asar.unpacked/python/fetch_model.py"
+FETCH="$TARGET/Contents/Resources/app/python/fetch_model.py"
+[[ -f "$FETCH" ]] || FETCH="$TARGET/Contents/Resources/app.asar.unpacked/python/fetch_model.py"   # Electron releases
 if [[ $MODEL -eq 1 && -f "$FETCH" ]]; then   # older releases have no such file
   say "Downloading the speech model (0.5 GB)"
   "$TARGET/Contents/Resources/python-runtime/bin/python3" "$FETCH" </dev/null \

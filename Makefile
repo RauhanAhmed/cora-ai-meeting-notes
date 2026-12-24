@@ -37,10 +37,10 @@ $(NATIVE): $(ARCH_STAMP)
 dev: build-native
 	npm start
 
-app:  ## build a self-contained .app and .dmg in dist/
+app:  ## build the self-contained .app and .dmg for this Mac in dist/
 	./scripts/build-app.sh
 
-release:  ## build the Apple Silicon and Intel downloads together (Apple Silicon Mac with Rosetta)
+release:  ## build the Apple Silicon and Intel downloads together (on an Apple Silicon Mac, to check both)
 	./scripts/build-release.sh
 
 install-app:  ## refresh the code inside /Applications/Cora.app (quit it first)
