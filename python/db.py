@@ -9,10 +9,20 @@ import paths
 
 DB_PATH = paths.DB_PATH
 
+class _Connection(sqlite3.Connection):
+    """`with get_db() as conn:` commits or rolls back, then closes. sqlite3 alone leaves it open."""
+
+    def __exit__(self, *exc):
+        try:
+            return super().__exit__(*exc)
+        finally:
+            self.close()
+
+
 def get_db():
     if not DB_PATH.parent.exists():  # fresh install: create the private data dir first
         paths.ensure_data_dir()
-    conn = sqlite3.connect(DB_PATH, timeout=10.0)
+    conn = sqlite3.connect(DB_PATH, timeout=10.0, factory=_Connection)
     conn.row_factory = sqlite3.Row
     # WAL instead of the default rollback-journal mode: readers (the UI's
     # 2-4s polling) no longer block behind a writer (the archive/batch

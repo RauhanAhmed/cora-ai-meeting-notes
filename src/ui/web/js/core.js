@@ -126,7 +126,10 @@ async function load(){
   // before that in-progress banner ever got to update or clear.
   const hasPending = (data.recordings || []).some(r => PENDING_STAGES.has(r.analysis_stage) || r.continuation_status);
   clearTimeout(pollTimer);
-  if (hasPending) pollTimer = setTimeout(load, 3000);
+  // A call being recorded changes nothing in the list until it ends (main.js says so then):
+  // reloading every meeting every 3 s for the whole call was a sixth of a core.
+  const processing = (data.recordings || []).some(r => PENDING_STAGES.has(r.analysis_stage) && !['recording', 'paused'].includes(r.analysis_stage));
+  if (hasPending) pollTimer = setTimeout(load, processing && !document.hidden ? 3000 : 20000);
 
   // Auto-refresh the open recording if currently viewing details and it changed
   if (selectedRecordingId && currentView === 'recording-detail') {

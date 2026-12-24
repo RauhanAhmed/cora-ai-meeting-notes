@@ -919,6 +919,8 @@ class DualRecorder: NSObject, SCStreamOutput, AVCaptureAudioDataOutputSampleBuff
         config.width = 100
         config.height = 100
         config.showsCursor = false
+        // Only the sound is used. Left alone, macOS draws the screen for this stream at up to 60 frames a second.
+        config.minimumFrameInterval = CMTime(value: 1, timescale: 1)
         
         scStream = SCStream(filter: filter, configuration: config, delegate: nil)
         try scStream.addStreamOutput(self, type: .audio, sampleHandlerQueue: DispatchQueue(label: "VoiceCoach.SysQueue"))

@@ -17,7 +17,10 @@ async function refreshMeetings(){
   store.storage = data.storage || null;
   store.loaded = true;
   clearTimeout(pollTimer);
-  if(store.recordings.some(r => PENDING.has(r.analysis_stage) || r.continuation_status)) pollTimer = setTimeout(() => refreshMeetings().catch(() => {}), 3000);
+  // A call being recorded changes nothing in the list until it ends, and setRecordingState refreshes then:
+  // only processing is worth following closely, and only while someone can see it.
+  const processing = store.recordings.some(r => PENDING.has(r.analysis_stage) && !['recording', 'paused'].includes(r.analysis_stage));
+  if(processing || store.recordings.some(r => PENDING.has(r.analysis_stage) || r.continuation_status)) pollTimer = setTimeout(() => refreshMeetings().catch(() => {}), processing && !document.hidden ? 3000 : 20000);
   storeChanged();
 }
 async function refreshFolders(){

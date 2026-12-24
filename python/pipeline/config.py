@@ -88,15 +88,30 @@ def whisper_model_status() -> dict[str, Any]:
     return {"model_id": model_id, "ready": model_ready(model_id), "engine": "local", "lockdown": lockdown}
 
 
+def notes_model_here(model_id: str) -> bool:
+    """Whether a local notes model can write notes now. Only the user downloads one, in
+    Settings; the speech model is the only one Cora fetches by itself."""
+    if model_id == QUICK_NOTES:
+        return False
+    if local_engine.backend() == local_engine.CPU and not local_engine.llm_runs_here(model_id):
+        model_id = LOCAL_LLM_MODEL_DEFAULT
+    path = Path(model_id).expanduser()
+    return path.is_file() or model_ready(model_id)
+
+
 def resolve_llm_model() -> str:
-    """The local notes model: the saved choice when this Mac can run it."""
+    """The local notes model: the saved choice when this Mac can run it, else the default
+    when it was downloaded earlier, else none (QUICK_NOTES)."""
     chosen = str(db.get_setting("liquid_model", "") or "")
-    return chosen if chosen and local_engine.llm_runs_here(chosen) else LOCAL_LLM_MODEL_DEFAULT
+    if chosen == QUICK_NOTES:
+        return chosen
+    if not (chosen and local_engine.llm_runs_here(chosen)):
+        chosen = LOCAL_LLM_MODEL_DEFAULT
+    return chosen if notes_model_here(chosen) else QUICK_NOTES
 
 
 def llm_model_status() -> dict[str, Any]:
-    model_id = resolve_llm_model()
-    return {"model_id": model_id, "ready": model_ready(model_id)}
+    return {"model_id": resolve_llm_model(), "ready": True}  # quick notes need nothing
 
 
 def local_whisper_models() -> list[dict[str, Any]]:
@@ -149,6 +164,7 @@ def resolve_whisper_model() -> str:
     return PUBLIC_WHISPER_FALLBACK
 
 
+QUICK_NOTES = "quick"  # no notes model: pipeline/quick_notes.py
 LOCAL_LLM_MODEL_DEFAULT = local_engine.LLM_DEFAULT[local_engine.backend()]
 
 

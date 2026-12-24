@@ -5,7 +5,7 @@
 
 const PROCESSING_MODE_NAMES = { local_light: 'Local · Light', local_thorough: 'Local · Thorough', cloud: 'Cloud' };
 const PROCESSING_MODE_FACTS = {
-  local_light: 'Audio, transcript and notes stay on this Mac. Notes in a few minutes; uses about 5 GB of memory while processing.',
+  local_light: 'Audio, transcript and notes stay on this Mac. No key needed: quick notes are picked from the transcript. A notes model is an optional download.',
   local_thorough: 'Everything stays on this Mac. A larger notes model: slower and more thorough; wants 24 GB of memory or more.',
   cloud: 'Uses the AI provider you connect: Gemini, Groq, OpenAI, Anthropic and others. It gets the transcript, and the speech audio if it can transcribe. Fastest, and light on this Mac.',
 };

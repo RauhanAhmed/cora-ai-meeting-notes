@@ -67,8 +67,9 @@ capabilities with plugins, and let other AI tools query your meetings.
 - **Fluent in Hinglish.** Hindi and English in one sentence, written the way it was spoken.
 - **Sees what's on screen.** Snap a slide or dashboard (⌘⇧S); Apple Vision OCR reads it on your Mac
   and the numbers land in your notes next to what was said.
-- **Notes you can act on.** Summary, decisions and action items with owners, written by a local LLM
-  (Qwen3 4B by default).
+- **Notes you can act on.** With no key and no notes model, quick notes pick the action items,
+  decisions, questions and topics straight from the transcript. For written notes, connect an AI
+  provider or download a local notes model in Settings.
 - **Remembers your world.** Each call is primed with its participants, title, your own notes, slide
   text, past meetings with the same people and your vocabulary, so names and jargon come out right.
 - **Organises your work behind the scenes.** Action items are real records that survive reprocessing.
@@ -186,8 +187,8 @@ to start. Cora is open source and **not notarized** (that needs a paid Apple Dev
 browser-downloaded DMG shows a "can't verify" warning; the script avoids it. Read the short script
 first if you like. Details and the manual DMG route: [docs/INSTALL.md](docs/INSTALL.md).
 
-The installer picks the build for your Mac's chip. Models are not bundled; first run downloads public
-ones from Hugging Face (Nemotron 3.5 for speech, 0.5 GB, and Qwen3 4B for notes, 2.5 GB). On first launch macOS
+The installer picks the build for your Mac's chip. The one model Cora downloads by itself is for speech
+(Nemotron 3.5, 0.5 GB, from Hugging Face). On first launch macOS
 asks for **Microphone**, **Screen Recording** (to capture the other side of the call; no video is
 recorded) and **Accessibility** (to read who is speaking).
 

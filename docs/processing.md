@@ -4,7 +4,7 @@ Setup and **Settings → Transcription & notes** save one `processing_preference
 
 | Mode | Transcription | Notes |
 |---|---|---|
-| `local_light` | The speech model chosen in Settings (docs/transcription.md) | Existing targeted extraction, with template guidance |
+| `local_light` | The speech model chosen in Settings (docs/transcription.md) | Quick notes picked from the transcript by rules (`pipeline/quick_notes.py`); targeted extraction with a notes model, if the user downloaded one |
 | `local_thorough` (Apple Silicon) | Same | Selected MLX model, whole-input JSON generation or hierarchical passes |
 | `cloud` | Gemini if connected, else the notes provider if it transcribes (OpenAI, Groq), else this Mac | The provider you connected: Gemini, OpenAI, Anthropic, OpenRouter, Groq, or an endpoint of your own |
 

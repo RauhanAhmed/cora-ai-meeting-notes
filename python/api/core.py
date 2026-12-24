@@ -202,7 +202,9 @@ def available_models() -> dict[str, Any]:
 
 
 def _models_payload(whisper_options: list[dict[str, Any]], selected_llm: str) -> dict[str, Any]:
-    liquid_options = [
+    from pipeline import config
+    liquid_options = [{"id": config.QUICK_NOTES, "label": "Quick notes", "already_downloaded": True, "built_in": True,
+                       "tradeoff": "Instant, no AI and no download: action items, decisions and topics picked from the transcript."}] + [
         {**model, "already_downloaded": _hf_cache_has(model["id"])}
         for model in local_llm_models()
     ]
@@ -210,7 +212,7 @@ def _models_payload(whisper_options: list[dict[str, Any]], selected_llm: str) ->
         "whisper_options": whisper_options,
         "liquid_options": liquid_options,
         "selected_liquid_model": selected_llm,
-        "note": "Download a model ahead of time from here, or from the startup prompt — otherwise it downloads automatically the first time you process a recording.",
+        "note": "The speech model downloads by itself the first time it is needed. A notes model is optional and only downloads when you ask.",
     }
 
 

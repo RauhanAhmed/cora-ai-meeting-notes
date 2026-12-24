@@ -341,7 +341,7 @@ def recommend(hw=None, *, lockdown=None):
     if hw.get('architecture') not in ('arm64', 'aarch64'):
         # Intel: the light models run on the CPU (pipeline/local_engine.py), slowly.
         light = (('warn', 'Works, but very slowly, and competes with your call for memory. Everything stays on this Mac.') if 0 < gb < LOW_RAM_GB else
-                 ('warn', 'Everything stays on this Mac, but notes take far longer than the call itself on an Intel processor. Connecting an AI provider for notes is much faster.'))
+                 ('warn', 'Everything stays on this Mac, with quick notes picked from the transcript. Connect an AI provider for written notes.'))
         modes = dict(local_light=light, local_thorough=('blocked', 'The larger local model needs an Apple Silicon Mac.'),
                      cloud=('recommended', cloud_reason))
     elif gb >= THOROUGH_GB:

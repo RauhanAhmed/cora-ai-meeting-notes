@@ -602,7 +602,7 @@ recording.on('level', (levels) => {
   // A window can go away between the check and the send; a meter update must
   // never take the recording down with it.
   try {
-    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed() && mainWindow.isVisible()) {
       mainWindow.webContents.send('audio-level', levels);
     }
     if (floaterWindow && !floaterWindow.isDestroyed() && !floaterWindow.webContents.isDestroyed() && floaterWindow.isVisible()) {

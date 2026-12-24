@@ -76,7 +76,9 @@ async function renderSettingsModels(){
   const whisper = res.whisper_options || [];
   const current = status?.whisper?.model_id || whisper[0]?.id;
   host.innerHTML = `<div class="field"><label for="setWhisper">Transcription</label><div class="filters"><select id="setWhisper" class="inp">${whisper.map(o => `<option value="${esc(o.id)}"${o.id === current ? ' selected' : ''}>${esc(o.label)}${o.already_downloaded ? ' · on your Mac' : ''}</option>`).join('')}</select><span id="setWhisperAction"></span></div></div>
-    <div class="field"><label for="setLiquid">Notes &amp; summaries</label><select id="setLiquid" class="inp">${(res.liquid_options || []).map(o => `<option value="${esc(o.id)}"${o.id === res.selected_liquid_model ? ' selected' : ''}>${esc(o.label)}${o.already_downloaded ? ' · on your Mac' : ''}</option>`).join('')}</select></div>`;
+    <div class="field"><label for="setLiquid">Notes &amp; summaries</label><select id="setLiquid" class="inp">${(res.liquid_options || []).map(o => `<option value="${esc(o.id)}"${o.id === res.selected_liquid_model ? ' selected' : ''}>${esc(o.label)}${o.built_in ? ' · built in, no AI' : o.already_downloaded ? ' · on your Mac' : ''}</option>`).join('')}</select> <span id="setLiquidAction"></span></div>`;
+  const notesAction = () => offerNotesModelDownload(res.liquid_options, $('#setLiquid'), $('#setLiquidAction'));
+  notesAction();
   const action = () => {
     const o = whisper.find(x => x.id === $('#setWhisper')?.value);
     const slot = $('#setWhisperAction'); if(!slot) return;
@@ -85,7 +87,7 @@ async function renderSettingsModels(){
   };
   action();
   $('#setWhisper').addEventListener('change', async e => { try{ await saveSetting('whisper_model_choice', e.target.value); toast('Saved — used on the next recording processed'); }catch(error){ toast(error.message, true); } action(); });
-  $('#setLiquid').addEventListener('change', async e => { try{ await saveSetting('liquid_model', e.target.value); toast('Saved — used on the next notes generated'); }catch(error){ toast(error.message, true); } });
+  $('#setLiquid').addEventListener('change', async e => { try{ await saveSetting('liquid_model', e.target.value); notesAction(); toast('Saved — used on the next notes generated'); }catch(error){ toast(error.message, true); } });
 }
 
 defineSettingsPanel('models-where', { title: 'AI providers', async render(host){

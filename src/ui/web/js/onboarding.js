@@ -113,7 +113,7 @@ async function loadOnboardingModels(){
       `).join('');
     };
     renderOptions('#onboardingWhisperOptions', res.whisper_options || [], onboardingSelectedWhisperModel, 'whisperModel');
-    renderOptions('#onboardingLiquidOptions', res.liquid_options || [], onboardingSelectedLiquidModel, 'liquidModel');
+    renderOptions('#onboardingLiquidOptions', (res.liquid_options || []).filter(o => o.already_downloaded), onboardingSelectedLiquidModel, 'liquidModel');
     $$('#onboardingWhisperOptions input').forEach(input => input.addEventListener('change', () => { onboardingSelectedWhisperModel = input.value; }));
     $$('#onboardingLiquidOptions input').forEach(input => input.addEventListener('change', () => { onboardingSelectedLiquidModel = input.value; }));
   }catch(error){ toast(error.message, true); }

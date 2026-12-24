@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import processing
+from . import quick_notes
 from .llm import _last_llm_stats
 from .text_model import parse_json, text_model
 
@@ -67,6 +68,12 @@ def generate_notes(transcript, slides, segments, *, options, folder=None, user_n
     _last_llm_stats.clear()
 
     with text_model(options) as model:
+        if model.missing:
+            result = quick_notes.quick_notes(segments, user_notes)
+            template = options['template'] if options['template'] != 'auto' else 'general'
+            result['processing'] = dict(options, model=quick_notes.MODEL, template=template, template_selection='quick', template_version=1)
+            _last_llm_stats.update(model=quick_notes.MODEL, generation_seconds=round(time.monotonic()-started, 2))
+            return result
         gathered = notes_context
         if gathered is None and folder is not None:
             gathered = context_module.for_notes(Path(folder).name, local=model.local, segments=segments)

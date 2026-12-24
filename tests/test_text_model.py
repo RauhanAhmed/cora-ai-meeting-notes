@@ -177,6 +177,7 @@ def test_local_model_defaults_to_the_onboarding_choice(saved, monkeypatch):
     import db
     monkeypatch.setattr(db, "get_setting", lambda key, default=None: "chosen/model" if key == "liquid_model" else default)
     monkeypatch.setattr("pipeline.local_engine.backend", lambda: "mlx")
+    monkeypatch.setattr("pipeline.config.model_ready", lambda model_id: True)
     assert tm.text_model({"provider": "local_mlx", "model": ""}).model == "chosen/model"
     assert tm.text_model({"provider": "local_mlx", "model": "explicit"}).model == "explicit"
 
