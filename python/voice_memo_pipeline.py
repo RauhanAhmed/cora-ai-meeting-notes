@@ -652,6 +652,9 @@ def archive_recording(recording_id: str) -> int:
         if any(INBOX.glob(f".{recording_id}.*.corrupted")):
             print(f"The audio for {recording_id} is corrupted and was quarantined", file=sys.stderr)
             return EXIT_CORRUPTED
+        pending = db.get_pending_recording(recording_id)
+        if pending and not pending.get("folder_path"):   # stopped before the recorder made a file
+            db.set_audio_unreadable(pending["id"], empty=True)
         print(f"No audio in the inbox for {recording_id}", file=sys.stderr)
         return EXIT_NO_INPUT
     path = candidates[0]
