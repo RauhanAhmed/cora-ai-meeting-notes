@@ -1,9 +1,11 @@
 """Deleting a meeting removes all Cora holds about it, and only that."""
+import sqlite3
 import time
 
 import active_runs
 import ai_trace
 import db
+import db_safety
 import deletion
 import paths
 import pytest
@@ -56,3 +58,38 @@ def test_a_deleted_folder_lets_go_of_its_meetings():
     db.create_folder("ops", "Ops", "2026")
     db.delete_folder("ops")
     assert "folder_id" not in db.get_recording("del-filed")["metadata"]
+
+
+def in_files(text):
+    return [p.name for path in (paths.DB_PATH, ai_trace.TRACE_DB) for p in path.parent.glob(path.name + "*") if text.encode() in p.read_bytes()]
+
+
+def test_deleted_text_cannot_be_dug_out_of_the_database_files(tmp_path):
+    """SQLite only unlists what is deleted; the words stay in the file until something overwrites them."""
+    make("del-raw")
+    words = "lantern-budget-" * 2000
+    db.add_live_transcript_entry("del-raw", entry_type="speech", speaker_id="You", start_seconds=3, end_seconds=4, text=words)
+    old = sqlite3.connect(ai_trace.TRACE_DB)   # left by a version that did not overwrite, and still open elsewhere
+    old.execute("PRAGMA secure_delete=OFF")
+    old.execute("INSERT INTO spans (id, run_id, kind, name, started_at, input) VALUES ('s-old', 'r-old', 'llm', 'n', 1, ?)", (words,))
+    old.commit()
+    old.execute("DELETE FROM spans WHERE id = 's-old'")
+    old.commit()
+    assert len(in_files("lantern-budget-")) >= 2
+    deletion.delete_meeting("del-raw", trash=tmp_path)
+    assert in_files("lantern-budget-") == []
+    old.close()
+
+
+def test_a_busy_database_does_not_stop_the_deletion(tmp_path, monkeypatch, capsys):
+    make("del-locked")
+
+    def locked(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(db_safety.sqlite3, "connect", locked)
+    assert db_safety.erase_leftovers(paths.DB_PATH) is False and "could not clear" in capsys.readouterr().err
+    monkeypatch.undo()
+    monkeypatch.setattr(db_safety, "erase_leftovers", lambda _path: False)
+    deletion.delete_meeting("del-locked", trash=tmp_path)
+    assert db.get_recording("del-locked") is None

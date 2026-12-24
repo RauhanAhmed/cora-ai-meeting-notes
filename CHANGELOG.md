@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Snips are part of the notes.** Parts of the screen you capture during a call now show in the meeting's Notes with their time, go into exports and MCP, and their text is given to the summary at the moment you took it. Before, the summary never saw them. A snip taken just before Stop, or while paused, is kept. You can delete one. Pictures never leave your Mac.
-- **Delete a meeting** from its menu: files go to the Trash, and Cora removes everything it stored about it.
+- **Delete a meeting** from its menu: files go to the Trash, and Cora removes everything it stored about it. The text is overwritten in the database files too, not only unlisted.
 - Click a time in the transcript to hear it.
 - **A damaged database no longer stops Cora.** It keeps a copy a day on this Mac and puts it back; the damaged file is set aside, never deleted.
 - When a hosted speech service is down, Cora moves the rest of the call to this Mac at once instead of asking again for every part.

@@ -49,6 +49,8 @@ def delete_meeting(recording_id: str, trash: Path | None = None) -> None:
         conn.execute("DELETE FROM recordings WHERE id = ?", (recording_id,))
         conn.commit()
     ai_trace.forget_recording(ids)
+    for path in (DB_PATH, ai_trace.TRACE_DB):   # before the copy below, which would take leftovers with it
+        db_safety.erase_leftovers(path)
     db_safety.forget_copies(DB_PATH)
     for live in ids[1:]:
         shutil.rmtree(INBOX_DIR / f"{live}_screenshots", ignore_errors=True)

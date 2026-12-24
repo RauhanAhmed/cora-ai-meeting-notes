@@ -32,6 +32,7 @@ def get_db():
     # writer-vs-writer still serializes. A no-op after the first call since
     # WAL is a persistent per-database-file setting, not per-connection.
     conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA secure_delete=ON")  # what is deleted is overwritten, not only unlinked
     return conn
 
 def init_db():
