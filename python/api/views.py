@@ -49,6 +49,13 @@ def live_transcript_payload(recording_id: str) -> list[dict[str, Any]]:
     return entries
 
 
+def snips_payload(recording_id: str) -> list[dict[str, Any]]:
+    """The Snips shown in the Notes tab, each with a servable picture."""
+    import snips
+    return [{**s, "image_url": f"/media-screenshot/{urllib.parse.quote(recording_id)}/{urllib.parse.quote(s['image'])}" if s["image"] else None}
+            for s in snips.load(recording_id)]
+
+
 def fuzzy_match_person(raw_name: str, people: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Auto-link an AX-detected participant name to an existing Person, or
     None rather than a guess. A shared word is never enough: "Mayank Dubey"

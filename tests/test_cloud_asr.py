@@ -76,7 +76,7 @@ def test_explicit_legacy_request_still_reaches_whole_file_path(monkeypatch, tmp_
 def test_provenance_labels_are_honest(monkeypatch):
     import credentials
     from pipeline import runner
-    monkeypatch.setattr(credentials, "get_public_status", lambda: {"provider": "ai_studio"})
+    monkeypatch.setattr(credentials, "get_public_status", lambda: {"provider": "ai_studio", "presets": {"gemini": {"configured": True}}})
     model, note = runner._provenance(processing.validate({}))
     assert model.startswith("local-mlx:") and "transcribed locally" in note and "generated locally" in note
     model, note = runner._provenance(processing.validate({"mode": "cloud"}))

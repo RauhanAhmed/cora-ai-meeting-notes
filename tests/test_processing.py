@@ -184,7 +184,7 @@ def test_summary_variant_uses_the_profiles_text_model(fake_text):
 
 
 @pytest.mark.parametrize("last, ready, expected", [
-    ("local_mlx", [], ("gemini", "gemini")),
+    ("local_mlx", [], ("gemini", "local")),
     ("groq", ["groq"], ("groq", "local")),
     ("anthropic", ["anthropic"], ("anthropic", "local")),
     ("local_mlx", ["openrouter"], ("openrouter", "local")),

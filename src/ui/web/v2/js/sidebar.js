@@ -92,7 +92,11 @@ addEventListener('click', async event => {
   const rm = t.closest('[data-remove-folder]');
   if(rm){
     if(!confirm('Delete this folder? Its meetings stay, just unfiled.')) return;
-    try{ await api('/api/folders/delete', { method: 'POST', body: JSON.stringify({ id: rm.dataset.removeFolder }) }); await refreshFolders(); }
+    try{ await api('/api/folders/delete', { method: 'POST', body: JSON.stringify({ id: rm.dataset.removeFolder }) });
+      const viewing = homeFilters.folder === rm.dataset.removeFolder;
+      if(viewing) homeFilters.folder = '';
+      await refreshFolders();
+      if(viewing && shell.page === 'home') go('home', { folder: '' }); }
     catch(error){ toast(error.message, true); }
     return;
   }

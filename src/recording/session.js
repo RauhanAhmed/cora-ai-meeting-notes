@@ -181,6 +181,7 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
   let rootId = null;
   let chunks = [];          // live chunk ids of this session, in capture order
   let startedAt = null;     // ms, start of the current chunk
+  let pausedAt = null;      // ms, when a paused chunk ended
   let recordedMs = 0;       // the chunks before it
   let muted = false;
   let meeting = null;
@@ -234,7 +235,7 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
       rootId,
       startedAt,
       recordedMs,
-      elapsedMs: startedAt == null ? 0 : clock.now() - startedAt,
+      elapsedMs: startedAt == null ? 0 : (phase === 'paused' ? pausedAt : clock.now()) - startedAt,
       muted,
       meeting,
       finishing: [...finishing.keys()],
@@ -594,7 +595,8 @@ function createRecordingSession({ startHelper, api, clock, queue, people = {}, m
     helper = null;
     flushing = Promise.resolve(h.stop());
     phase = 'paused';
-    recordedMs += clock.now() - startedAt;
+    pausedAt = clock.now();
+    recordedMs += pausedAt - startedAt;
     // The first chunk becomes the root the rest of the chain continues.
     if (!rootId) rootId = recordingId;
     if (usage) usage.pauses += 1;

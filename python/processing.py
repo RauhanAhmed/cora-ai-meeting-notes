@@ -46,7 +46,7 @@ def preferences():
     # user saves their own profile.
     default_mode = _config().get('default_processing_mode')
     if default_mode == 'recommended':  # team builds: whatever suits this Mac
-        default_mode = recommend()['recommended_mode']
+        default_mode = recommend(connected=provider_connected())['recommended_mode']
     if default_mode in MODES:
         return validate(dict(mode=default_mode))
     # Preserve existing users' ASR choice until they explicitly choose a profile.
@@ -78,7 +78,7 @@ def cloud_defaults():
     last = status.get('notes_llm_provider')
     last = 'gemini' if last in ('vertex', 'ai_studio') else last
     provider = next((name for name in (last, 'gemini', *ready) if name in ready), 'gemini')
-    if 'gemini' in ready or not ready:
+    if 'gemini' in ready:
         return dict(provider=provider, transcription='gemini')
     return dict(provider=provider, transcription=next((name for name in (provider, *ready) if name in SPEECH_PRESETS), 'local'))
 
@@ -142,6 +142,11 @@ def resolve(overrides=None):
     elif not overrides:
         out = _on_this_mac_without_a_provider(out)
     return out
+
+
+def in_effect():
+    """The saved profile as it runs today, for the pages: a cloud choice shows once there is a provider for it."""
+    return _on_this_mac_without_a_provider(preferences())
 
 
 def _on_this_mac_without_a_provider(profile):
@@ -370,10 +375,11 @@ THOROUGH_GB = 24     # the larger local model fits comfortably from here
 _ORDER = ('local_thorough', 'local_light', 'cloud')  # preference among equally good modes
 
 
-def recommend(hw=None, *, lockdown=None):
+def recommend(hw=None, *, lockdown=None, connected=True):
     """The one rule for which Processing mode suits this Mac. Local is
     preferred whenever the Mac can run it well; Cloud is recommended only
-    when it cannot. Returns {recommended_mode, memory_gb, low_ram, warning,
+    when it cannot, and never while no AI provider is connected
+    (`connected`): then transcripts and notes are made on this Mac. Returns {recommended_mode, memory_gb, low_ram, warning,
     modes: {mode: {level, reason}}}, level one of recommended | ok | warn |
     blocked. Onboarding, Settings, the team build default and the
     app_started Usage event all read this; nothing else decides.
@@ -410,6 +416,9 @@ def recommend(hw=None, *, lockdown=None):
     modes = {m: dict(level=level, reason=reason) for m, (level, reason) in modes.items()}
     if lockdown:
         modes['cloud'] = dict(level='blocked', reason='Turned off by enterprise lockdown: processing stays on this Mac.')
+    elif not connected and modes['cloud']['level'] == 'recommended':
+        modes['cloud'] = dict(level='ok', reason='Needs an AI provider: connect one in Settings first.')
+        modes['local_light'] = dict(level='recommended', reason='Works now, with nothing to connect: everything stays on this Mac.')
     recommended = next((m for m in _ORDER if modes[m]['level'] == 'recommended'), None)
     if recommended is None:  # lockdown took Cloud away: the best local mode that is left
         recommended = next((m for lvl in ('ok', 'warn') for m in _ORDER if modes[m]['level'] == lvl), 'local_light')

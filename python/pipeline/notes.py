@@ -47,9 +47,10 @@ def generate_summary_variant(transcript_text: str, notes_text: str, slides_data:
 
     slides_summary = ""
     if slides_data:
-        slides_summary = "\n--- SLIDES & SCREENSHOTS OCR DATA ---\n"
-        for s in slides_data[:6]:
-            slides_summary += f"[{s.get('timestamp')}] {s.get('text', '')[:300]}\n"
+        import snips
+        slides_summary = "\n--- ON SCREEN (parts of the screen the user captured, text read by OCR) ---\n"
+        for s in snips.for_prompt(slides_data)[:20]:
+            slides_summary += f"[{s['timestamp']}] {s['text'][:500]}\n"
     notes_block = f"\n--- USER'S OWN NOTES ---\n{notes_text[:4000]}\n" if notes_text.strip() else ""
 
     system = ("You are an executive chief of staff producing one specific summary format of a meeting.\n"

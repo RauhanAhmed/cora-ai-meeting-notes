@@ -35,13 +35,14 @@ def start(root, token=TOKEN):
 def receiver(tmp_path):
     root = tmp_path / "root"
     proc, port = start(root)
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 60   # a Mac slowed by heat starts Python slowly
     while True:
         try:
             socket.create_connection(("127.0.0.1", port), timeout=1).close()
             break
         except OSError:
             if proc.poll() is not None or time.monotonic() > deadline:
+                proc.kill()   # else communicate() waits for ever
                 raise RuntimeError(proc.communicate()[1].decode()) from None
             time.sleep(0.05)
     yield type("Receiver", (), {"root": root, "port": port})

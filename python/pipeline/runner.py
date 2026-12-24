@@ -61,15 +61,9 @@ def log_resource_usage(recording_id: str, stage_timings: dict[str, float], audio
 
 
 def load_slides_ocr(folder: Path) -> list[dict[str, Any]]:
-    """Load slides/screenshots and their OCR text captured during meeting."""
-    path = folder / "slides_ocr.json"
-    if not path.exists():
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+    """The Snips of one Recording with the text read from them (snips.py)."""
+    import snips
+    return snips.load(folder.name)
 
 
 _VERSIONED_OUTPUTS = (
@@ -351,6 +345,13 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
 
     # 3. Load slide OCR data
     slides_data = load_slides_ocr(folder)
+    if parent_segments:   # the notes below are for the whole meeting, so they see the first parts' Snips too
+        import snips
+        for snip in slides_data:
+            if snip["at"] is not None:
+                snip["at"] += time_offset
+                snip["timestamp"] = snips.clock(snip["at"])
+        slides_data = snips.load(metadata["continues_recording_id"]) + slides_data
 
     # 4. Generate enhanced notes: many narrow local-LLM calls, not one big
     # structured-JSON ask — see generate_enhanced_notes() for why.

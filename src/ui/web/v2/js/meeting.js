@@ -69,7 +69,7 @@ function footerRow(){
 }
 
 function feedbackWidget(r){
-  if(PENDING.has(r.analysis_stage)) return '';
+  if(PENDING.has(r.analysis_stage) || !(r.enhanced_notes || '').trim()) return '';
   return `<div class="feedback" id="feedback"><span class="muted">How was this?</span>
     <div class="seg" role="group" aria-label="What you are rating">${[['recording', 'Recording'], ['notes', 'Notes'], ['overall', 'Overall']].map(([v, l]) => `<button type="button" data-fb-target="${v}" aria-pressed="${v === 'notes'}" class="${v === 'notes' ? 'on' : ''}">${l}</button>`).join('')}</div>
     <button type="button" class="ib" data-fb-rating="up" aria-pressed="false" aria-label="Thumbs up">${glyph('up')}</button>
@@ -128,7 +128,7 @@ function versionRow(r){
 }
 
 function processingBanner(r){
-  if(r.analysis_stage === 'failed') return `<div class="error-box" role="alert">${esc(r.failure?.message || 'Processing did not finish.')} <button type="button" class="btn sm" data-retry="${esc(r.id)}">Retry</button></div>`;
+  if(r.analysis_stage === 'failed') return `<div class="error-box" role="alert">${esc(r.failure?.message || 'Processing did not finish.')}${canRetry(r) ? ` <button type="button" class="btn sm" data-retry="${esc(r.id)}">Retry</button>` : ''}</div>`;
   if(r.analysis_stage === 'needs_diarization' && r.audio_url) return `<div class="block rec-actions"><span>This meeting is recorded but has no transcript or notes yet.</span> <button type="button" class="btn sm" data-retry="${esc(r.id)}">Process now</button></div>`;
   if(r.analysis_stage === 'processing') return '<p class="muted"><span class="spin"></span> Processing — the notes and transcript appear here when it finishes.</p>';
   if(r.continuation_status) return `<p class="muted"><span class="spin"></span> ${r.continuation_status === 'recording' ? 'Recording more audio for this meeting…' : 'Processing the added audio…'}</p>`;
@@ -152,8 +152,19 @@ function notesTab(r){
     notes = `${PENDING.has(r.analysis_stage) ? '<p class="muted">Cora’s notes appear here after the meeting is processed.</p>' : '<p class="muted">No notes for this meeting.</p>'}${mt.items.length ? `<h3>Action items</h3>${checklist()}` : ''}`;
   }
   if(mt.version && mt.versionNotes !== undefined) return `<p class="muted">An earlier version, from before a reprocess. Read only.</p><div class="notes md" id="notesBody">${mdToHtml(mt.versionNotes)}</div>`;
-  return `${processingBanner(r)}${notices(r)}${r.audio_url ? `<audio class="audio" controls preload="none" src="${esc(r.audio_url)}" aria-label="Meeting audio"></audio>` : ''}
-    ${myNotes(r)}<div class="notes md" id="notesBody">${notes}</div>${blocks}${footerRow()}${feedbackWidget(r)}`;
+  return `${processingBanner(r)}${notices(r)}${player(r)}
+    ${myNotes(r)}<div class="notes md" id="notesBody">${notes}</div>${snipsSection(r)}${blocks}${footerRow()}${feedbackWidget(r)}`;
+}
+
+// Parts of the screen captured during the call. The picture opens larger on a click.
+function snipsSection(r){
+  if(!(r.snips || []).length) return '';
+  return `<section class="snips" aria-label="Snips"><h3>Snips</h3><div class="snip-grid">${r.snips.map(s => {
+    const about = (s.text || '').replace(/\s+/g, ' ').trim();
+    const when = s.timestamp || 'During the call';
+    return `<figure class="snip">${s.image_url ? `<button type="button" class="snip-pic" data-snip-open aria-expanded="false" aria-label="Snip at ${esc(when)}: show larger"><img src="${esc(s.image_url)}" loading="lazy" alt="${esc(about.slice(0, 200) || 'Picture with no text')}"></button>` : ''}
+      <figcaption><span class="ts">${esc(when)}</span><span class="snip-text">${esc(about.slice(0, 140))}</span>${s.image ? `<button type="button" class="ib" data-snip-delete="${esc(s.image)}" aria-label="Delete the snip at ${esc(when)}">${glyph('close')}</button>` : ''}</figcaption></figure>`;
+  }).join('')}</div></section>`;
 }
 
 // Your own notes, inside the Notes tab: open to type in while the meeting is
@@ -165,8 +176,10 @@ function myNotes(r){
     <label class="sr-only" for="notepadText">Your notes</label><textarea id="notepadText" rows="${Math.min(14, Math.max(3, own.split('\n').length + 1))}" placeholder="Type here during the call or after. Cora never overwrites these.">${esc(own)}</textarea></section>`;
 }
 
-function transcriptTab(){
-  return `<div class="rec-actions" style="margin-bottom:10px"><span id="transcriptEditHint" class="muted" hidden>Pick who spoke each turn and fix any wording. Changes are saved as training data.</span>
+const player = r => r.audio_url ? `<audio class="audio" controls preload="none" src="${esc(r.audio_url)}" aria-label="Meeting audio"></audio>` : '';
+
+function transcriptTab(r){
+  return `${player(r)}<div class="rec-actions" style="margin-bottom:10px"><span id="transcriptEditHint" class="muted" hidden>Pick who spoke each turn and fix any wording. Changes are saved as training data.</span>
       <button class="btn sm" type="button" id="editTranscriptBtn">Edit</button><button class="btn pri sm" type="button" id="saveTranscriptBtn" hidden>Save changes</button>
       <button class="btn sm" type="button" id="cancelTranscriptBtn" hidden>Cancel</button><button class="btn sm" type="button" id="copyTranscriptBtn">Copy transcript</button></div>
     <div class="transcript" id="notepadTranscript"></div>`;
@@ -232,7 +245,7 @@ function liveBar(r){
   if(!(r.analysis_stage === 'recording' || r.analysis_stage === 'paused')) return '';
   return `<div class="block rec-actions" id="liveBar"><span class="status recording">${r.analysis_stage === 'recording' ? '<i class="rec-dot"></i>Recording' : 'Paused'}</span>
     ${r.analysis_stage === 'recording' ? '<button type="button" class="btn sm" data-rec="pause">Pause</button>' : '<button type="button" class="btn sm" data-rec="resume">Resume</button>'}
-    <button type="button" class="btn sm danger" data-rec="stop">Stop</button><button type="button" class="btn sm" data-snap>Snap slide</button></div>`;
+    <button type="button" class="btn sm danger" data-rec="stop">Stop</button><button type="button" class="btn sm" data-snap>Snip the screen</button></div>`;
 }
 
 function drawMeeting(){
@@ -355,6 +368,7 @@ function meetingMenuItems(){
     ['participants', 'Participants'], ['timeline', 'Speaker timeline'], ['processing', 'Processing history'],
     ['hr'],
     ['plugins', excluded ? 'Show plugins for this meeting' : 'Hide plugins for this meeting'],
+    ...(pending ? [] : [['hr'], ['delete', 'Delete this meeting…']]),
   ];
 }
 function openMeetingMenu(button){
@@ -418,6 +432,12 @@ async function meetingCommand(cmd){
   if(cmd === 'export') return exportMeeting('notes');
   if(cmd === 'export-transcript') return exportMeeting('notes_transcript');
   if(cmd === 'copy-notes'){ await copyText(r.enhanced_notes || ''); track('notes_exported', { recording_id: r.id, kind: 'copy' }); toast('Notes copied.'); return; }
+  if(cmd === 'delete'){
+    if(!confirm(`Delete “${r.display_title || r.title || 'this meeting'}”?\n\nIts audio, transcript, notes and snips move to the Trash, and Cora forgets it. Putting the folder back from the Trash does not bring the meeting back into Cora.`)) return;
+    try{ await api('/api/recording/delete', { method: 'POST', body: JSON.stringify({ id: r.id }) }); }
+    catch(error){ toast(error.message, true); return; }
+    toast('Meeting deleted.'); go('home'); refreshMeetings(); return;
+  }
   if(cmd === 'resummarize') return openReprocess();
   if(cmd === 'key-phrases') return openKeyPhrases();
   if(cmd === 'continue'){
@@ -460,7 +480,19 @@ addEventListener('click', async event => {
   if(t.closest('[data-run-reprocess]')){ runReprocess(); return; }
   if(t.closest('[data-refresh-history]')){ loadProcessingHistory(); return; }
   if(t.closest('[data-review-all]')){ reviewAll(mt.proposals, reloadMeeting); return; }
-  if(t.closest('[data-snap]')){ try{ await window.electronAPI?.snapScreenshot?.(); toast('Slide snapped.'); }catch(error){ toast(error.message, true); } return; }
+  const said = t.closest('#notepadTranscript .timeline-turn[data-start] .timeline-time');
+  const audio = said && $('#tabBody audio');
+  if(audio){ audio.currentTime = said.parentElement.parentElement.dataset.start.split(':').reduce((all, part) => all * 60 + Number(part), 0); audio.play().catch(() => {}); return; }
+  const pic = t.closest('[data-snip-open]');
+  if(pic){ const open = pic.closest('.snip').classList.toggle('open'); pic.setAttribute('aria-expanded', open); return; }
+  const gone = t.closest('[data-snip-delete]');
+  if(gone){
+    if(!confirm('Delete this snip? The picture and its text are removed for good.')) return;
+    try{ await api('/api/recording/snip/delete', {method:'POST', body:JSON.stringify({id:mt.record.id, image:gone.dataset.snipDelete})}); reloadMeeting(); }
+    catch(error){ toast(error.message, true); }
+    return;
+  }
+  if(t.closest('[data-snap]')){ try{ if(await window.electronAPI?.snapScreenshot?.() === 'saved'){ toast('Snip added to the notes.'); setTimeout(reloadMeeting, 2500); } }catch(error){ toast(error.message, true); } return; }
   const sel = t.closest('[data-select-item]');
   if(sel){
     const id = sel.dataset.selectItem;

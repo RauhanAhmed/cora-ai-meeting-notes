@@ -506,6 +506,17 @@ def purge_recording(recording_id: str) -> None:
         print(f"[ai_trace] purge failed: {exc}", file=sys.stderr)
 
 
+def forget_recording(ids: list[str]) -> None:
+    """The user deleted the meeting: prompts, answers and corrections stored for it go too."""
+    if not TRACE_DB.exists() or not ids:
+        return
+    marks = ",".join("?" * len(ids))
+    with _connect() as conn:
+        conn.execute(f"DELETE FROM spans WHERE run_id IN (SELECT id FROM runs WHERE recording_id IN ({marks}))", ids)
+        for table in ("spans", "runs", "corrections"):
+            conn.execute(f"DELETE FROM {table} WHERE recording_id IN ({marks})", ids)
+
+
 def reassign_recording(source: str, target: str) -> None:
     """Keep processing history when a continuation is folded into its parent."""
     if not TRACE_DB.exists():

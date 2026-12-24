@@ -17,7 +17,7 @@ import json
 import re
 import time
 from api.core import archetypes, RECORDINGS, current_self_name, safe_folder
-from api.views import is_placeholder, participant_capture_payload, dashboard_payload, key_phrases_payload, live_transcript_payload, participants_payload, pending_recording_item, recording_item
+from api.views import is_placeholder, participant_capture_payload, dashboard_payload, key_phrases_payload, live_transcript_payload, snips_payload, participants_payload, pending_recording_item, recording_item
 
 
 @route("GET", '/api/recording/summary-formats')
@@ -64,6 +64,7 @@ def get_api_recording(req, path: str, query: dict) -> None:
         item["notes"] = db.get_notes(rec_id)
         item["available_summary_formats"] = []
         item["live_transcript"] = live_transcript_payload(rec_id)
+        item["snips"] = snips_payload(rec_id)
         item["participants"] = participants_payload(rec_id, None)
         item["participant_capture"] = participant_capture_payload(rec_id, None)
         item["key_phrases"] = key_phrases_payload(rec_id)
@@ -72,6 +73,7 @@ def get_api_recording(req, path: str, query: dict) -> None:
     folder = safe_folder(rec_id)
     detailed_item = recording_item(folder, detailed=True)
     detailed_item["live_transcript"] = live_transcript_payload(rec_id)
+    detailed_item["snips"] = snips_payload(rec_id)
     detailed_item["participants"] = participants_payload(rec_id, folder)
     detailed_item["participant_capture"] = participant_capture_payload(rec_id, folder)
     detailed_item["key_phrases"] = key_phrases_payload(rec_id)
@@ -200,6 +202,8 @@ def post_api_folders(req, path: str, body: dict) -> None:
     if not name:
         raise ValueError("Folder name is empty")
     folder_id = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or dt.datetime.now().strftime("f%Y%m%d%H%M%S%f")
+    if any(f["id"] == folder_id and f["name"] != name for f in db.get_folders()):   # "Ops" and "Ops!" are two folders
+        folder_id += dt.datetime.now().strftime("_%H%M%S%f")
     db.create_folder(folder_id, name, dt.datetime.now().astimezone().isoformat())
     return req.send_json({"ok": True, "folder": {"id": folder_id, "name": name}}, 201)
 
@@ -462,6 +466,23 @@ def post_api_recording_notes(req, path: str, body: dict) -> None:
     if text.strip():
         import local_meeting_pipeline
         local_meeting_pipeline.learn_from_transcript(text, source="notes")
+    return req.send_json({"ok": True})
+
+
+@route("POST", '/api/recording/delete')
+def post_api_recording_delete(req, path: str, body: dict) -> None:
+    import deletion
+    deletion.delete_meeting(str(body.get("id", "")))
+    return req.send_json({"ok": True})
+
+
+@route("POST", '/api/recording/snip/delete')
+def post_api_recording_snip_delete(req, path: str, body: dict) -> None:
+    import snips
+    rec_id = str(body.get("id", ""))
+    if not db.get_recording(rec_id):
+        raise FileNotFoundError(rec_id)
+    snips.delete(rec_id, str(body.get("image", "")))
     return req.send_json({"ok": True})
 
 

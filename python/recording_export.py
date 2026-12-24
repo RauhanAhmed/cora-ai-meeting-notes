@@ -81,6 +81,7 @@ def _notes(recording_id: str) -> str:
 def build(recording_id: str, *, include_transcript: bool) -> dict[str, Any]:
     """{filename, markdown, notepad} for one Recording, or ValueError when
     it is unknown or has nothing to export yet."""
+    import snips
     rec = db.get_recording(recording_id)
     if not rec:
         raise ValueError(f"Recording not found: {recording_id}")
@@ -88,7 +89,7 @@ def build(recording_id: str, *, include_transcript: bool) -> dict[str, Any]:
     notepad = (db.get_notes(recording_id) or "").strip()
     diarization = rec.get("diarization") or {}
     segments = diarization.get("segments") or []
-    if not notes and not notepad and not (include_transcript and segments):
+    if not notes and not notepad and not (include_transcript and segments) and not snips.load(recording_id):
         raise ValueError("This Recording has no notes to export yet.")
 
     labels = rec.get("speaker_labels") or {}
@@ -112,6 +113,9 @@ def build(recording_id: str, *, include_transcript: bool) -> dict[str, Any]:
         parts.append("  \n".join(header))
     if notes:
         parts.append(notes)
+    on_screen = snips.markdown(recording_id)
+    if on_screen:
+        parts.append(on_screen)
     if notepad:
         parts.append(f"## My notes\n\n{notepad}")
     if include_transcript and segments:

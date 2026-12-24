@@ -166,7 +166,8 @@ def read_tiles(folder: Path, audio_path: Path, part: int = 1,
     compare with nothing, so its long marks are dropped unchecked."""
     timeline = load_accessibility_timeline(folder, part)
     if not timeline:
-        return [], True
+        # A later part no tile was seen in may hold someone new: the names of the first part prove nothing.
+        return [], part == 1 or not load_accessibility_timeline(folder)
     # Where the app marks your own tile, someone who shares your first name is not you.
     mine = {_plain(t.get("speaker_name")) for t in timeline if t.get("is_self")}
     if mine:

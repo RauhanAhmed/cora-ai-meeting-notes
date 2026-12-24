@@ -851,6 +851,9 @@ def get_folders():
 def delete_folder(folder_id):
     with get_db() as conn:
         conn.execute("DELETE FROM folders WHERE id = ?", (folder_id,))
+        # Its meetings stay, unfiled: a new folder of the same name must not take them back.
+        conn.execute("UPDATE recordings SET metadata = json_remove(metadata, '$.folder_id') "
+                     "WHERE json_valid(metadata) AND json_extract(metadata, '$.folder_id') = ?", (folder_id,))
         conn.commit()
 
 init_db()

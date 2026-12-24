@@ -774,10 +774,9 @@ handleTrusted('start-recording', (_event, continuesRecordingId = null, startedFr
 handleTrusted('snap-screenshot', () => {
   const { recordingId } = recording.state();
   if (recordingId) {
-    takeMeetingScreenshot(recordingId);
-    return true;
+    return takeMeetingScreenshot(recordingId);
   }
-  return false;
+  return 'cancelled';
 });
 
 handleTrusted('open-main-window', () => openMainWindow());
@@ -853,50 +852,41 @@ handleTrusted('toggle-mute-mic', (_event, muteState) => (
 // A single, user-driven screenshot — the same interactive drag-to-select
 // UI as Cmd+Shift+4 (screencapture -i). Only triggered by the tray's
 // "Snap Meeting Slide" item — never automatically, never on a timer.
-function takeMeetingScreenshot(recId, targetDir) {
-  if (!recId) return;
-  const dir = targetDir || path.join(INBOX_DIR, `${recId}_screenshots`);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+// Resolves to 'saved' or 'cancelled' (Escape, or macOS refused the picture).
+function takeMeetingScreenshot(recId) {
+  if (!recId) return Promise.resolve('cancelled');
+  // The moment that counts is when the user reached for it, not when they finished dragging.
+  const atSeconds = recording.state().elapsedMs / 1000;
+  const dir = path.join(INBOX_DIR, `${recId}_screenshots`);
+  const imgPath = path.join(dir, `slide_${new Date().toISOString().replace(/[:.]/g, '-')}.png`);
+  try { fs.mkdirSync(dir, { recursive: true }); } catch (err) { return Promise.reject(err); }
 
-  const tsLabel = new Date().toISOString().replace(/[:.]/g, '-');
-  const imgPath = path.join(dir, `slide_${tsLabel}.png`);
-  const txtPath = path.join(dir, `slide_${tsLabel}.txt`);
-
-  execFile('/usr/sbin/screencapture', ['-i', '-C', imgPath], (err) => {
-    // screencapture exits non-zero (with no file written) if the user
-    // presses Escape instead of dragging a selection — that's a normal
-    // cancel, not an error worth logging.
-    const snapped = !err && fs.existsSync(imgPath);
-    const reportSnap = (ocrText) => {
-      let files = [];
-      try { files = fs.readdirSync(dir); } catch {}
-      recordUsage('screenshot_taken', screenshotTakenPayload(recId, files, ocrText));
-    };
-    if (snapped && !fs.existsSync(MAC_OCR_BIN)) reportSnap('');
-    if (snapped && fs.existsSync(MAC_OCR_BIN)) {
-      execFile(MAC_OCR_BIN, [imgPath], (ocrErr, stdout) => {
-        const ocrText = (!ocrErr && stdout) ? stdout.trim() : '';
-        reportSnap(ocrText);
-        if (ocrText) {
-          fs.writeFileSync(txtPath, ocrText, 'utf-8');
-          console.log(`[Cora Slide OCR] Captured ${imgPath} (${ocrText.split(/\s+/).length} words)`);
-        }
-        // Drop it into the live chat-style feed at the moment it was taken,
-        // so it appears interleaved with speech turns rather than only
-        // living in a separate screenshots folder.
-        const { startedAt } = recording.state();
-        const atSeconds = startedAt ? (Date.now() - startedAt) / 1000 : null;
-        postJson('/api/recording/live-entry', {
-          id: recId,
-          type: 'screenshot',
-          at_seconds: atSeconds,
-          image_path: path.basename(imgPath),
-          text: ocrText || null,
-        }).catch((postErr) => {
-          console.error('Failed to add screenshot to live feed:', postErr.message);
+  return new Promise((resolve) => {
+    execFile('/usr/sbin/screencapture', ['-i', '-C', imgPath], (err) => {
+      if (err || !fs.existsSync(imgPath)) {
+        try { fs.rmdirSync(dir); } catch { /* holds other Snips */ }
+        resolve('cancelled');
+        return;
+      }
+      resolve('saved');
+      const keep = (ocrText) => {
+        let files = [];
+        try { files = fs.readdirSync(dir); } catch { /* counted as none */ }
+        recordUsage('screenshot_taken', screenshotTakenPayload(recId, files, ocrText));
+        try {
+          if (ocrText) fs.writeFileSync(imgPath.replace(/png$/, 'txt'), ocrText, 'utf-8');
+        } catch (writeErr) { console.error('Snip text not written beside its picture:', writeErr.code); }
+        // Puts it in the meeting's notes and timeline, wherever the Recording is by now (python/snips.py).
+        const body = { id: recId, type: 'screenshot', at_seconds: atSeconds, image_path: path.basename(imgPath), text: ocrText || null };
+        const post = (left) => postJson('/api/recording/live-entry', body).catch((postErr) => {
+          if (left) setTimeout(() => post(left - 1), 3000);
+          else console.error('Failed to add snip:', postErr.message);
         });
-      });
-    }
+        post(3);
+      };
+      if (!fs.existsSync(MAC_OCR_BIN)) keep('');
+      else execFile(MAC_OCR_BIN, [imgPath], { timeout: 30000 }, (ocrErr, stdout) => keep(!ocrErr && stdout ? stdout.trim() : ''));
+    });
   });
 }
 
@@ -986,15 +976,12 @@ function updateTrayMenu() {
   if (capturing) {
     template.push(
       {
-        label: '📸 Snap Meeting Slide (OCR)',
+        label: 'Snip Part of the Screen',
         click: () => {
           if (recordingId) {
-            takeMeetingScreenshot(recordingId);
-            notify({
-              title: 'Cora',
-              body: 'Captured meeting slide with local Apple Vision OCR.',
-              icon: ICON_PATH
-            }, { recordingId });
+            takeMeetingScreenshot(recordingId).then((result) => {
+              if (result === 'saved') notify({ title: 'Cora', body: 'Snip added to the meeting notes.', icon: ICON_PATH }, { recordingId });
+            }, (err) => console.error('Snip failed:', err.message));
           }
         }
       }

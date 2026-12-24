@@ -146,3 +146,18 @@ def test_an_import_never_says_everyone_is_you(monkeypatch, fake_text, fake_trans
     lines = process_recording_local(folder, options=CLOUD)["diarization"]["segments"]
     assert {s["speaker_name"] for s in lines} == {"Participant"}
     assert lines[0]["start"] == "00:00" and lines[0]["end"] == "00:01", "a short line still has a length"
+
+
+def test_a_later_part_without_tiles_does_not_name_everyone_after_the_first_parts_guest(tmp_path):
+    from pipeline import speakers
+    (tmp_path / "speakers_timeline.json").write_text(json.dumps([{"speaker_name": "Ravi Kumar", "start_sec": 0, "end_sec": 3}]))
+    assert speakers.read_tiles(tmp_path, tmp_path / "audio_part2.mov", 2, []) == ([], False)
+    (tmp_path / "speakers_timeline.json").unlink()
+    assert speakers.read_tiles(tmp_path, tmp_path / "audio_part2.mov", 2, []) == ([], True)
+
+
+def test_cloud_mode_with_nothing_connected_keeps_speech_on_this_mac(monkeypatch):
+    import credentials
+    import processing
+    monkeypatch.setattr(credentials, "get_public_status", lambda: {"presets": {}})
+    assert processing.cloud_defaults()["transcription"] == "local"

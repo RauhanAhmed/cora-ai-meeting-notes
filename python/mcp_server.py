@@ -382,7 +382,8 @@ def cora_get_notes(recording_id: str) -> str:
 def cora_get_enhanced_notes(recording_id: str) -> str:
     """Get the full generated meeting notes as formatted Markdown — Overview,
     Action Items, Key Discussion & Decisions, Timeline, Open Questions, and
-    Key Entities. This is the primary notes document the desktop app shows;
+    Key Entities, and the text of the user's Snips (parts of the screen they
+    captured during the call). This is the primary notes document the desktop app shows;
     cora_get_recording's 'summary' field has the same content pre-parsed into
     lists if you need it structured instead of as one document.
 
@@ -395,7 +396,8 @@ def cora_get_enhanced_notes(recording_id: str) -> str:
     notes_path = folder / "enhanced_notes.md"
     if not notes_path.exists():
         return "No enhanced notes generated yet for this recording."
-    return notes_path.read_text(errors="replace")
+    import snips
+    return "\n\n".join(filter(None, (notes_path.read_text(errors="replace").rstrip(), snips.markdown(recording_id)))) + "\n"
 
 
 @mcp.tool()
