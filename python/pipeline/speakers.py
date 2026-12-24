@@ -80,6 +80,13 @@ class _Voices:
 
 
 def _is_me(turn: dict[str, Any]) -> bool:
+    """Read once per tile mark: every line is compared with every mark, and your name is in the database."""
+    if "me" not in turn:
+        turn["me"] = _matches_me(turn)
+    return turn["me"]
+
+
+def _matches_me(turn: dict[str, Any]) -> bool:
     return bool(turn.get("is_self") or same_person_name(turn.get("speaker_name"), _self_name()))
 
 
@@ -349,16 +356,12 @@ def attribute_speaker(start_sec: float, end_sec: float, timeline: list[dict[str,
     - Tracks as much one as the other (`both`): you, if your tile was lit longest.
     - Tracks silent: whoever's tile was lit."""
     lit: dict[str, float] = {}
-    own_tile_works = False
     for turn in timeline:
-        name = turn.get("speaker_name")
-        mine = _is_me(turn)
-        own_tile_works = own_tile_works or mine
-        overlap = min(end_sec, turn.get("end_sec", 0.0)) - max(start_sec, turn.get("start_sec", 0.0))
-        if not name or overlap <= 0:
+        starts, ends = turn.get("start_sec", 0.0), turn.get("end_sec", 0.0)
+        if starts >= end_sec or ends <= start_sec or not turn.get("speaker_name"):
             continue
-        key = "You" if mine else name
-        lit[key] = lit.get(key, 0.0) + overlap
+        key = "You" if _is_me(turn) else turn["speaker_name"]
+        lit[key] = lit.get(key, 0.0) + min(end_sec, ends) - max(start_sec, starts)
     duration = max(end_sec - start_sec, 0.01)
     enough = min(0.8, duration * 0.25)
     you = lit.pop("You", 0.0)
@@ -368,7 +371,7 @@ def attribute_speaker(start_sec: float, end_sec: float, timeline: list[dict[str,
     clear = other is not None and longest >= enough and runner_up < 0.7 * longest
 
     if track_guess == "You":
-        leaked = clear and own_tile_works and you == 0 and longest >= 0.5 * duration
+        leaked = clear and you == 0 and longest >= 0.5 * duration and any(_is_me(turn) for turn in timeline)
         return (other, "tiles") if leaked else ("You", None)
     if (track_guess is None or both) and you >= enough and you > longest:
         return "You", "tiles"
