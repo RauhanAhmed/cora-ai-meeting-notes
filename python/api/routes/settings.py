@@ -22,10 +22,11 @@ def get_api_settings(req, path: str, query: dict) -> None:
 
 @route("GET", '/api/onboarding/status')
 def get_api_onboarding_status(req, path: str, query: dict) -> None:
+    status = credentials.get_public_status()
     return req.send_json({
         "complete": bool(db.get_setting("onboarding_complete", False)),
-        "has_api_key": credentials.is_available(),
-        "credentials": credentials.get_public_status(),
+        "has_api_key": bool(status.get("is_configured")),   # the window waits for this answer: no AI library is loaded for it
+        "credentials": status,
         "self_name": db.get_setting("pending_self_name") or (db.get_person(db.get_self_person_id() or "") or {}).get("name"),
         "profession": db.get_setting("profession"),
         "ffmpeg_ok": shutil.which("ffmpeg") is not None and shutil.which("ffprobe") is not None,
