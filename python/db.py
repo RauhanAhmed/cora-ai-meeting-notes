@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import datetime
+import glob
 import sqlite3
 import json
 import time
@@ -365,6 +367,26 @@ def set_processing_failure(recording_id, failure=None):
             status = None if row["status"] == "failed" else row["status"]
         conn.execute("UPDATE recordings SET metadata = ?, status = ? WHERE id = ?", (json.dumps(meta), status, recording_id))
         conn.commit()
+
+
+UNREADABLE = "The audio of this recording could not be read, so there is nothing to transcribe."
+
+
+def set_audio_unreadable(recording_id):
+    """The recorder left no usable file: the placeholder row ends as failed, or it
+    would say "Processing…" and keep the window reloading for good."""
+    set_processing_failure(recording_id, {"code": "corrupted_audio", "message": UNREADABLE,
+                                          "at": datetime.datetime.now(datetime.timezone.utc).isoformat()})
+
+
+def end_unreadable_recordings(inbox):
+    """At start: rows left on "processing" though their file was set aside as unreadable."""
+    with get_db() as conn:
+        waiting = [r["id"] for r in conn.execute("SELECT id FROM recordings WHERE status = 'processing' AND folder_path = ''")]
+    ended = [i for i in waiting if any(inbox.glob(f".{glob.escape(i)}.*.corrupted")) and not any(inbox.glob(f"{glob.escape(i)}.mov"))]
+    for recording_id in ended:
+        set_audio_unreadable(recording_id)
+    return len(ended)
 
 
 def set_continuation_status(recording_id, status, child_id=None):

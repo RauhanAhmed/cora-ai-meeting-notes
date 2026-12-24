@@ -110,7 +110,7 @@ class Session:
             exc = OutputRepetition(); exc.partial_result = Result(); exc.partial_result.words = []; exc.partial_result.text = "hello there"; raise exc
         if len(pcm) == 16000 * 3: raise MemoryError("private path")
         if len(pcm) == 16000 * 4: os._exit(9)
-        r = Result(); r.text = f"{r.text} {self.n} {os.nice(0)}"; return r
+        r = Result(); r.text = f"{r.text} {self.n} {os.getpriority(os.PRIO_PROCESS, 0)}"; return r
 class Model:
     def __init__(self, path): pass
     def session(self, n_threads): return Session(n_threads)

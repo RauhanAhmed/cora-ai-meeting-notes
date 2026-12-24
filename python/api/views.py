@@ -238,6 +238,11 @@ def display_title(metadata: dict[str, Any], call_summary: dict[str, Any], speake
     return "Recording" + (f" · {when}" if when else "")
 
 
+def is_placeholder(row: dict[str, Any]) -> bool:
+    """No folder yet, or never one: still recording or processing, or its audio was unreadable."""
+    return row.get("status") in PENDING_TITLES or (row.get("status") == "failed" and not row.get("folder_path"))
+
+
 PENDING_TITLES = {"recording": "Recording in progress…", "processing": "Processing…", "paused": "Recording paused"}
 
 
@@ -250,6 +255,7 @@ def pending_recording_item(rec_data: dict[str, Any]) -> dict[str, Any]:
     return {
         "id": rec_data["id"],
         "title": PENDING_TITLES.get(status, "Recording"),
+        **({"failure": meta["processing_failure"]} if status == "failed" and meta.get("processing_failure") else {}),
         "recorded_at": rec_data.get("recorded_at"),
         "status": status,
         "duration_seconds": 0,
@@ -296,7 +302,7 @@ def recording_item(folder: Path | dict, detailed: bool = False, *,
                    people: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     if isinstance(folder, dict):
         rec_data = folder
-        if rec_data.get("status") in PENDING_TITLES:
+        if is_placeholder(rec_data):
             return pending_recording_item(rec_data)
         folder = Path(rec_data["folder_path"])
         metadata = rec_data.get("metadata") or {}
@@ -496,7 +502,7 @@ def all_recordings() -> list[dict[str, Any]]:
         # up, just under the parent, once the merge completes.
         if (row.get("metadata") or {}).get("continues_recording_id"):
             continue
-        if row.get("status") in PENDING_TITLES:
+        if is_placeholder(row):
             items.append(recording_item(row))
             continue
         folder = Path(row["folder_path"])

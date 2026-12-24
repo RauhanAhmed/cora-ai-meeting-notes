@@ -29,6 +29,7 @@ for _brew_bin in ("/opt/homebrew/bin", "/usr/local/bin"):
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import credentials  # noqa: E402
+import db  # noqa: E402
 import paths  # noqa: E402
 from api.auth import LOOPBACK_HOSTS, init_api_token  # noqa: E402
 from api.core import STATIC  # noqa: E402
@@ -49,6 +50,9 @@ def main() -> None:
     init_api_token()
     STATIC.mkdir(parents=True, exist_ok=True)
     credentials._sanitize_db()
+    ended = db.end_unreadable_recordings(paths.INBOX_DIR)
+    if ended:
+        print(f"[Cora] {ended} recording(s) without readable audio marked as failed", flush=True)
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     print(f"Cora: http://{args.host}:{args.port}", flush=True)
     # Electron stops the server with SIGTERM (pythonProcess.kill()); turn it

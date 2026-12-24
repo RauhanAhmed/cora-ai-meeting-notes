@@ -602,6 +602,9 @@ def quarantine_if_corrupted(path: Path, key: str, exc: Exception, state: dict) -
     corrupted_dest = path.parent / f".{path.name}.corrupted"
     try:
         path.rename(corrupted_dest)
+        pending = db.get_pending_recording(path.stem)
+        if pending and not pending.get("folder_path"):
+            db.set_audio_unreadable(pending["id"])
         print(f"Quarantined corrupted file to {corrupted_dest}", file=sys.stderr, flush=True)
         state["processed"][key] = {
             "source": str(path),
