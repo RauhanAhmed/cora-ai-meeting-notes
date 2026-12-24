@@ -7,6 +7,7 @@ romanized Hindi-English and Devanagari; other languages get the topics only.
 """
 from __future__ import annotations
 
+import math
 import re
 from collections import Counter
 from typing import Any
@@ -58,6 +59,7 @@ _STOP = _COMMON_WORDS | set(
 _WORD = re.compile(r"[^\W\d_](?:[^\W_]|[\u0900-\u097F'’-])*", re.U)
 
 
+SAME_LINE_S = 15.0
 _TASK_VERB = re.compile(r"\b(send|share|check|review|forward|update|add|call|book|fix|handle|write|prepare|draft|order|set up|follow|schedule|finish|make|create|"
                         r"talk|ask|get|bring|test|build|deploy|look|take|do|confirm|arrange|organi[sz]e|pay|sign|submit|email|message)\b", re.I)
 
@@ -158,9 +160,15 @@ def quick_notes(segments: list[dict[str, Any]], user_notes: str = "") -> dict[st
     tasks: list[str] = []
     decisions: list[str] = []
     questions: list[str] = []
+    heard: dict[str, float] = {}   # a line both tracks caught (a loudspeaker) is one line
     for i, turn in enumerate(turns):
         for sentence in _sentences(turn["text"]):
             size = len(sentence.split())
+            said = " ".join(re.findall(r"\w+", sentence.lower()))
+            again = turn["at"] - heard.get(said, -math.inf) <= SAME_LINE_S
+            heard[said] = turn["at"]
+            if again:
+                continue
             line = _short(sentence)
             third = _THIRD.search(sentence)
             if third and (third["who"].lower() in _STOP | _NOT_A_NAME | _CALENDAR or not _TASK_VERB.search(sentence)):
