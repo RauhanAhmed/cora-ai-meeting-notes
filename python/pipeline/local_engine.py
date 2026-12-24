@@ -120,38 +120,60 @@ def _gguf(model_id: str) -> Path:
 
 # ---- compact speech models --------------------------------------------------------
 
-_speech: tuple[str, Any, Any] | None = None  # (model id, model, session), kept between clips
-_speech_lock = threading.Lock()              # one run at a time per model
+_worker: Any = None              # speech_worker.py, kept between clips
+_speech_lock = threading.Lock()  # one clip at a time
 
 SENTENCE_PAUSE_S = 0.6
 LINE_MAX_S = 12.0
 
 
-def _load_speech(model_id: str) -> tuple[Any, Any]:
-    global _speech
-    if _speech is None or _speech[0] != model_id:
-        import transcribe_cpp
-        _close_speech()
-        transcribe_cpp.set_log_callback(lambda *_: None)
-        with ai_trace.span("model_load", "speech.load", provider="transcribe_cpp", model=model_id):
-            model = transcribe_cpp.Model(str(_gguf(model_id)))
-            _speech = (model_id, model, model.session(n_threads=threads()))
-    return _speech[1], _speech[2]
+def speech_threads() -> int:
+    """Two while you are on a call, else half the cores, at most four: on a
+    6-core Intel Mac, all six take twice the processor time of two, for 1.6x the speed."""
+    import run_meter
+    return 2 if run_meter.call_live() else min(4, max(2, threads() // 2))
 
 
-def _close_speech() -> None:
-    global _speech
-    if _speech is not None:
-        _speech[1].close()
-        _speech = None
-        gc.collect()
+def _ask_worker(ask: dict[str, Any]) -> dict[str, Any]:
+    global _worker
+    import json
+    if _worker is None or _worker.poll() is not None:
+        _worker = subprocess.Popen([sys.executable, str(Path(__file__).resolve().parents[1] / "speech_worker.py")],
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    try:
+        _worker.stdin.write(json.dumps(ask) + "\n")
+        _worker.stdin.flush()
+        line = _worker.stdout.readline()
+    except OSError:
+        line = ""
+    if not line:
+        _stop_worker()
+        raise RuntimeError("The speech model stopped unexpectedly")
+    reply = json.loads(line)
+    if reply.get("error"):
+        raise RuntimeError(f"The speech model failed: {reply['error']}")
+    return reply
+
+
+def _stop_worker() -> None:
+    global _worker
+    worker, _worker = _worker, None
+    if worker is None:
+        return
+    try:
+        worker.stdin.close()
+        worker.wait(timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        worker.kill()
+        worker.wait()
+    worker.stdout.close()
 
 
 def release_speech() -> None:
     """Give back the speech model's memory (about 1 GB) once a Recording is
     transcribed; loading it again takes about a second."""
     with _speech_lock:
-        _close_speech()
+        _stop_worker()
     whisper = sys.modules.get("mlx_whisper.transcribe")
     if whisper is not None and whisper.ModelHolder.model is not None:
         from .config import _clear_mlx_cache
@@ -164,31 +186,20 @@ def transcribe_compact(audio_path: Path, terms: list[str], model_id: str) -> dic
     """One 16 kHz mono WAV clip -> the result shape of mlx_whisper.transcribe.
     The language is detected."""
     import wave
-
-    import numpy as np
     with wave.open(str(audio_path), "rb") as clip:
-        pcm = np.frombuffer(clip.readframes(clip.getnframes()), dtype="<i2").astype(np.float32) / 32768
-    if len(pcm) < 1600:  # under 0.1 s: nothing to hear
+        duration = clip.getnframes() / 16000
+    if duration < 0.1:  # nothing to hear
         return {"language": None, "text": "", "segments": []}
     with _speech_lock:
-        model, session = _load_speech(model_id)
-        vocabulary = {"vocabulary": terms} if terms and model.supports("vocabulary") else {}
-        import transcribe_cpp
-        try:
-            result = session.run(pcm, **vocabulary)
-        except (transcribe_cpp.OutputTruncated, transcribe_cpp.OutputRepetition) as exc:
-            # The decoder looped or ran on: keep what it had, not lose the whole Recording.
-            result = exc.partial_result
-            print(f"[ASR] {type(exc).__name__} in one clip, kept the text before it", flush=True)
-            if result is None:
-                return {"language": None, "text": "", "segments": []}
-    duration = len(pcm) / 16000
-    words = [(w.t0_ms / 1000, w.t1_ms / 1000, w.text.strip()) for w in result.words if w.text.strip()]
+        result = _ask_worker({"model": str(_gguf(model_id)), "wav": str(audio_path), "terms": terms, "threads": speech_threads()})
+    if result.get("cut"):
+        print(f"[ASR] {result['cut']} in one clip, kept the text before it", flush=True)
+    words = [(a, b, w) for a, b, w in result["words"]]
     segments = lines_from_words(words) if words else [
-        {"start": 0.0, "end": duration, "text": result.text.strip()}] if result.text.strip() else []
+        {"start": 0.0, "end": duration, "text": result["text"].strip()}] if result["text"].strip() else []
     if segments:
         segments[0]["start"] = 0.0  # clips start on speech; streaming models time their first word late
-    return {"language": result.language or None, "text": result.text, "segments": segments}
+    return {"language": result["language"], "text": result["text"], "segments": segments}
 
 
 def lines_from_words(words: list[tuple[float, float, str]]) -> list[dict[str, Any]]:

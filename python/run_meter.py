@@ -55,6 +55,10 @@ def set_call_live(live: bool) -> None:
         meter.call_live = True
 
 
+def call_live() -> bool:
+    return _call_live
+
+
 def mark_stage(stage: str) -> None:
     """Called by pipeline/common._write_progress at each stage boundary."""
     meter = _current

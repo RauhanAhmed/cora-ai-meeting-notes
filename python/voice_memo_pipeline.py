@@ -700,6 +700,7 @@ def main() -> int:
         "66 no audio, 75 retry later, 1 failed.",
     )
     args = parser.parse_args()
+    os.nice(5)  # audio clean-up after a call gives way to what you are doing
     ensure_layout()
     with LOCK_PATH.open("w") as lock:
         if args.recording_id:

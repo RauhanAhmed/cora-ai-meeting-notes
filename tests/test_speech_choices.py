@@ -115,3 +115,53 @@ def test_live_captions_stream_each_sound_once_and_only_grow(monkeypatch):
     assert partials and all(b.startswith(a) for a, b in zip(partials, [*partials[1:], finals[0]["text"]]))
     assert all(s.closed for s in FakeStream.opened)
     json.dumps(lines)
+
+
+def both_tracks(frames, monkeypatch, behind=0.0):
+    """run_both with a model that answers with what it was given; frames: [(track, level)] of 0.1 s."""
+    monkeypatch.setattr(live_compact, "readable", lambda text: text)
+    out, decoded = [], []
+
+    class Stream:
+        def feed(self, audio): pass
+        def committed(self): return ""
+        def finish(self): return "they speak"
+        def close(self): pass
+
+    def transcribe(audio):
+        decoded.append(len(audio) / 16000)
+        return "you speak"
+    clock = [0.0]
+    monkeypatch.setattr(live_compact.time, "monotonic", lambda: clock.__setitem__(0, clock[0] + behind) or clock[0])
+    wave = np.sin(np.arange(1600) / 3).astype(np.float32) * 1.414
+    code = live_compact.run_both([(t, wave * level) for t, level in frames], lambda: (Stream, transcribe), "m",
+                                 lambda kind, payload: out.append((kind, payload)))
+    return code, [(p["track"], p["text"]) for k, p in out if k == "LIVE_FINAL"], decoded, out
+
+
+def test_one_engine_captions_both_sides_and_skips_the_loudspeakers_echo(monkeypatch):
+    def turn(mic, call, n=20):
+        return [f for _ in range(n) for f in (("sys", call), ("mic", mic))]
+    quiet = turn(0.0001, 0.0001, 10)
+    frames = turn(0.02, 0.1) + quiet          # they speak; the mic hears it: the echo's usual level is learned
+    for _ in range(3):
+        frames += turn(0.02, 0.1) + quiet     # echo again
+    frames += turn(0.1, 0.0001) + quiet       # you speak
+    code, finals, decoded, out = both_tracks(frames, monkeypatch)
+    assert code == 0 and [k for k, _ in out[:2]] == ["LIVE_ENGINE"] * 2
+    assert finals.count(("sys", "they speak")) == 4
+    assert finals[-1] == ("mic", "you speak") and len(decoded) <= 2, "at most the first echo is decoded"
+
+
+def test_captions_far_behind_jump_to_now(monkeypatch):
+    talk = [("sys", 0.1)] * 30 + [("sys", 0.0001)] * 10
+    assert both_tracks(talk, monkeypatch)[1] == [("sys", "they speak")]
+    assert both_tracks(talk, monkeypatch, behind=20.0)[1] == [], "too old to be worth decoding"
+
+
+def test_frames_from_the_recorder_are_split_by_track():
+    import io
+    samples = np.arange(2400, dtype=np.float32)
+    frame = lambda tag, a: tag + b"\0\0\0" + (len(a) * 4).to_bytes(4, "little") + a.tobytes()  # noqa: E731
+    got = list(live_compact.split_frames(io.BytesIO(frame(b"M", samples[:1000]) + frame(b"S", samples) + frame(b"M", samples[1000:]) + b"S\0")))
+    assert [t for t, _ in got] == ["sys", "mic"] and np.array_equal(got[1][1], samples[:1600])

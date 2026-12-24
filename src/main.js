@@ -152,7 +152,7 @@ const recording = createRecordingSession({
       }
       if (mode === 'on_device_multilingual') {
         if (!lastLiveSettings || lastLiveSettings.refused) return { blocked: `multilingual_${(lastLiveSettings && lastLiveSettings.refused) || 'unavailable'}` };
-        return { engine: 'transcribe_cpp', command: [PYTHON_BIN, path.join(ROOT_DIR, 'python', 'live_compact.py'), '--model', lastLiveSettings.model], env: SERVER_ENV };
+        return { engine: 'transcribe_cpp', command: [PYTHON_BIN, path.join(ROOT_DIR, 'python', 'live_compact.py'), '--both-tracks', '--model', lastLiveSettings.model], env: SERVER_ENV };
       }
       if (mode !== 'cloud_vertex') return null;
       if (lastLiveSettings && lastLiveSettings.refused) return { blocked: `cloud_${lastLiveSettings.refused}` };
