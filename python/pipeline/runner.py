@@ -297,7 +297,7 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
             "start": format_ts(start_sec),
             "end": format_ts(max(end_sec, int(start_sec) + 1)),   # whole seconds: a short line is not an empty one
             "text": text,
-            "language": "en",
+            "language": "hi" if romanize.DEVANAGARI.search(text) else "en",   # before it is written in Latin letters
             "emotion": "neutral",
             **marks,
         })

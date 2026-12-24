@@ -6,6 +6,7 @@
 - **Continue recording** is a button on every finished meeting: what you record next is added to its transcript and notes. If the added part cannot be processed, the meeting says so and offers another try.
 - **Delete a meeting** from its menu: files go to the Trash, and Cora removes everything it stored about it. The text is overwritten in the database files too, not only unlisted.
 - Click a time in the transcript to hear it.
+- Hindi lines are labelled Hindi for Claude and other MCP clients; every line used to say English.
 - **The meeting list loads in half the time**, and Cora's window opens sooner. The list is asked for every few seconds while a call is processed, so this saves battery too.
 - A part you were adding to a meeting when Cora quit is picked up at the next start.
 - **A damaged database no longer stops Cora.** It keeps a copy a day on this Mac and puts it back; the damaged file is set aside, never deleted.
