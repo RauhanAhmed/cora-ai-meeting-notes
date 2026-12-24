@@ -70,7 +70,14 @@ class StreamLive(live_whisper.WhisperLive):
                                            "end": round(end, 3), "text": " ".join(words[:-1]), "lag_ms": self._lag_ms(end)})
 
     def drop(self) -> None:
-        """Forget the open segment."""
+        """Give up the open segment. Words already on screen were said: they stay,
+        as a finished line, and the next segment is a new one."""
+        if self.open is not None and self.stabilizer.stable:
+            end = self._now_s()
+            self.emit("LIVE_FINAL", {"track": self.track, "seg": self.seg, "start": round(self.open_start, 3), "end": round(end, 3),
+                                     "text": " ".join(self.stabilizer.stable), "lag_ms": self._lag_ms(end)})
+            self.seg += 1
+            self.last_final_end = max(self.last_final_end, end)
         if self.stream is not None:
             self.stream.close()
         self.stream, self.fed, self.open, self.pre = None, 0, None, []

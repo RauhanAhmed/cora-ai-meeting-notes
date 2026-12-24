@@ -795,7 +795,10 @@ let googleMeetSnapshotJS = #"""
 })()
 """#
 
-func scanBrowserGoogleMeet(browserName: String, into reading: inout TileReading) {
+/// Compiled once per browser: doing it for every scan cost time and memory all call long.
+var browserScripts: [String: NSAppleScript] = [:]
+func browserScript(_ browserName: String) -> NSAppleScript? {
+    if let ready = browserScripts[browserName] { return ready }
     let escapedJS = googleMeetSnapshotJS.replacingOccurrences(of: "\\", with: "\\\\")
                                          .replacingOccurrences(of: "\"", with: "\\\"")
                                          .replacingOccurrences(of: "\n", with: " ")
@@ -827,9 +830,16 @@ func scanBrowserGoogleMeet(browserName: String, into reading: inout TileReading)
     end tell
     end timeout
     """
-    guard let appleScript = NSAppleScript(source: scriptText) else { return }
+    let script = NSAppleScript(source: scriptText)
+    browserScripts[browserName] = script
+    return script
+}
+
+func scanBrowserGoogleMeet(browserName: String, into reading: inout TileReading) {
+    guard let appleScript = browserScript(browserName) else { return }
     var error: NSDictionary?
     let result = appleScript.executeAndReturnError(&error)
+    if error != nil { browserScripts[browserName] = nil }   // the browser may have been restarted: start afresh
     let lines = (result.stringValue ?? "").components(separatedBy: .newlines)
     let tabErrors = lines.filter { $0.hasPrefix("ERR:") }.compactMap { Int($0.dropFirst(4)) }
     let scriptError = error.map { $0["NSAppleScriptErrorNumber"] as? Int ?? 0 }
