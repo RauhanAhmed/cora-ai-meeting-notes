@@ -123,3 +123,18 @@ def test_continuation_of_a_live_id_resolves_to_its_archived_recording():
     assert vmp.resolve_continues_id("meeting_root") == "2026-11-01_09-00-00_meeting_root_abcd1234"
     # An already-archived id (detail page "Continue meeting") passes through.
     assert vmp.resolve_continues_id("2026-10-30_rec_abc") == "2026-10-30_rec_abc"
+
+
+def test_unreadable_audio_ends_its_placeholder_as_failed(inbox, monkeypatch):
+    from api import views
+    monkeypatch.setattr(vmp, "process", lambda *a: (_ for _ in ()).throw(RuntimeError("Failed to probe audio: moov atom not found")))
+    for name in ("meeting_now", "meeting_old", "meeting_busy"):
+        db.create_pending_recording(name, name, "2026-12-01T10:00:00+00:00", "processing")
+    (inbox / "meeting_now.mov").write_bytes(b"bad")
+    assert vmp.archive_recording("meeting_now") == vmp.EXIT_CORRUPTED
+    assert db.get_recording("meeting_now")["status"] == "failed"
+    (inbox / ".meeting_old.mov.corrupted").write_bytes(b"bad")   # left by an earlier version
+    assert db.end_unreadable_recordings(inbox) == 1 and db.end_unreadable_recordings(inbox) == 0
+    stages = {r["id"]: r["analysis_stage"] for r in views.all_recordings()}
+    assert (stages["meeting_now"], stages["meeting_old"], stages["meeting_busy"]) == ("failed", "failed", "processing")
+    assert "could not be read" in next(r for r in views.all_recordings() if r["id"] == "meeting_old")["failure"]["message"]

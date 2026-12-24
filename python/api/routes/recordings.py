@@ -17,7 +17,7 @@ import json
 import re
 import time
 from api.core import archetypes, RECORDINGS, current_self_name, safe_folder
-from api.views import participant_capture_payload, PENDING_TITLES, dashboard_payload, key_phrases_payload, live_transcript_payload, participants_payload, pending_recording_item, recording_item
+from api.views import is_placeholder, participant_capture_payload, dashboard_payload, key_phrases_payload, live_transcript_payload, participants_payload, pending_recording_item, recording_item
 
 
 @route("GET", '/api/recording/summary-formats')
@@ -54,7 +54,7 @@ def get_api_recording(req, path: str, query: dict) -> None:
         if fallback:
             rec_id = fallback["id"]
             rec_data = fallback
-    if rec_data and rec_data.get("status") in PENDING_TITLES:
+    if rec_data and is_placeholder(rec_data):
         item = pending_recording_item(rec_data)
         item["notes"] = db.get_notes(rec_id)
         item["available_summary_formats"] = []
