@@ -36,6 +36,7 @@ const { resolveShellUrl } = require('./main/shell-page');
 const mainLog = createMainLog({ logsDir: LOGS_DIR });
 mainLog.prune();
 mainLog.attach(console);
+const { createSnipper } = require('./recording/snips');
 const { appStartedPayload, lockdownEnabled, permissionSnapshot, screenshotTakenPayload } = require('./main/usage');
 const { createUpdater } = require('./updater');
 const { createInstaller, bundlePathFromExe } = require('./main/update-install');
@@ -849,46 +850,13 @@ handleTrusted('toggle-mute-mic', (_event, muteState) => (
   recording.setMuted(muteState !== undefined ? Boolean(muteState) : !recording.state().muted)
 ));
 
-// A single, user-driven screenshot — the same interactive drag-to-select
-// UI as Cmd+Shift+4 (screencapture -i). Only triggered by the tray's
-// "Snap Meeting Slide" item — never automatically, never on a timer.
-// Resolves to 'saved' or 'cancelled' (Escape, or macOS refused the picture).
-function takeMeetingScreenshot(recId) {
-  if (!recId) return Promise.resolve('cancelled');
-  // The moment that counts is when the user reached for it, not when they finished dragging.
-  const atSeconds = recording.state().elapsedMs / 1000;
-  const dir = path.join(INBOX_DIR, `${recId}_screenshots`);
-  const imgPath = path.join(dir, `slide_${new Date().toISOString().replace(/[:.]/g, '-')}.png`);
-  try { fs.mkdirSync(dir, { recursive: true }); } catch (err) { return Promise.reject(err); }
-
-  return new Promise((resolve) => {
-    execFile('/usr/sbin/screencapture', ['-i', '-C', imgPath], (err) => {
-      if (err || !fs.existsSync(imgPath)) {
-        try { fs.rmdirSync(dir); } catch { /* holds other Snips */ }
-        resolve('cancelled');
-        return;
-      }
-      resolve('saved');
-      const keep = (ocrText) => {
-        let files = [];
-        try { files = fs.readdirSync(dir); } catch { /* counted as none */ }
-        recordUsage('screenshot_taken', screenshotTakenPayload(recId, files, ocrText));
-        try {
-          if (ocrText) fs.writeFileSync(imgPath.replace(/png$/, 'txt'), ocrText, 'utf-8');
-        } catch (writeErr) { console.error('Snip text not written beside its picture:', writeErr.code); }
-        // Puts it in the meeting's notes and timeline, wherever the Recording is by now (python/snips.py).
-        const body = { id: recId, type: 'screenshot', at_seconds: atSeconds, image_path: path.basename(imgPath), text: ocrText || null };
-        const post = (left) => postJson('/api/recording/live-entry', body).catch((postErr) => {
-          if (left) setTimeout(() => post(left - 1), 3000);
-          else console.error('Failed to add snip:', postErr.message);
-        });
-        post(3);
-      };
-      if (!fs.existsSync(MAC_OCR_BIN)) keep('');
-      else execFile(MAC_OCR_BIN, [imgPath], { timeout: 30000 }, (ocrErr, stdout) => keep(!ocrErr && stdout ? stdout.trim() : ''));
-    });
-  });
-}
+// A Snip: the part of the screen the user picks, as with Cmd+Shift+4. Never automatic.
+const takeSnip = createSnipper({
+  fs, execFile, inbox: INBOX_DIR, ocr: MAC_OCR_BIN,
+  post: (body) => postJson('/api/recording/live-entry', body),
+  taken: (recId, files, text) => recordUsage('screenshot_taken', screenshotTakenPayload(recId, files, text)),
+});
+const takeMeetingScreenshot = (recId) => takeSnip(recId, recording.state().elapsedMs / 1000);
 
 function loadShellPage(win) {
   const onboardingComplete = async () => Boolean(JSON.parse(await fetchJson('/api/onboarding/status')).complete);
