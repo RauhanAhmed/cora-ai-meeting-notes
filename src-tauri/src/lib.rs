@@ -17,8 +17,8 @@ use serde_json::{json, Value};
 use tauri::webview::cookie::{Cookie, SameSite};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder};
 
-/// Fixed on purpose: capabilities/main.json grants IPC to http://127.0.0.1:8802/*.
-pub const PORT: u16 = 8802;
+/// Fixed on purpose: capabilities/main.json grants IPC to http://127.0.0.1:8775/*.
+pub const PORT: u16 = 8775;
 const SHIM_JS: &str = include_str!("shim.js");
 const PROBE_JS: &str = include_str!("probe.js");
 
@@ -168,7 +168,11 @@ fn repo_root() -> PathBuf {
 pub fn run() {
     let started = Instant::now();
     let repo = repo_root();
-    let data_dir = PathBuf::from(std::env::var("VOICECOACH_DATA_DIR").expect("set VOICECOACH_DATA_DIR"));
+    // Lite has its own data folder; the Electron app's folder is never touched.
+    let data_dir = std::env::var("VOICECOACH_DATA_DIR").map(PathBuf::from).unwrap_or_else(|_| {
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".into());
+        PathBuf::from(home).join("Library/Application Support/Cora Lite")
+    });
     let log_dir = PathBuf::from(std::env::var("CORA_LOG_DIR").unwrap_or_else(|_| data_dir.join("logs").to_string_lossy().into()));
     std::fs::create_dir_all(&log_dir).ok();
     let probe_file = std::env::var("CORA_PROBE_FILE").ok().map(PathBuf::from);
@@ -251,7 +255,7 @@ pub fn run() {
             // 3. Dashboard: a local placeholder first, then the cookie goes into the
             // WKWebView store (httpOnly, native), then navigate to the Python UI.
             let main = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-                .title("Cora AI Meeting Notes")
+                .title("Cora Lite")
                 .inner_size(1280.0, 860.0)
                 .min_inner_size(900.0, 600.0)
                 .initialization_script(SHIM_JS)

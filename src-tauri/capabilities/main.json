@@ -2,7 +2,7 @@
   "identifier": "main-window",
   "description": "Dashboard window: loads the local Python UI over loopback. Recording start/stop allowed.",
   "windows": ["main"],
-  "remote": { "urls": ["http://127.0.0.1:8802/*"] },
+  "remote": { "urls": ["http://127.0.0.1:8775/*"] },
   "permissions": [
     "core:event:default",
     "allow-get-recording-state",
