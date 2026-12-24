@@ -171,6 +171,19 @@ pub fn sync_op(op: &str, a: &Value) -> Value {
             let p = format!("{}{}", s("prefix"), suffix);
             std::fs::create_dir_all(&p).map(|_| ok(json!(p))).unwrap_or_else(err)
         }
+        "crypto.hashFile" => {
+            use sha2::Digest;
+            let hash = |p: &str| -> std::io::Result<String> {
+                let (mut f, mut h, mut buf) = (std::fs::File::open(p)?, sha2::Sha256::new(), vec![0u8; 1 << 20]);
+                loop {
+                    let n = f.read(&mut buf)?;
+                    if n == 0 { break; }
+                    h.update(&buf[..n]);
+                }
+                Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+            };
+            if s("alg") != "sha256" { err("unsupported file hash") } else { hash(&s("p")).map(|h| ok(json!(h))).unwrap_or_else(err) }
+        }
         "crypto.hash" => {
             use sha2::Digest;
             let data = unb64(&s("b64")).unwrap_or_default();
@@ -352,7 +365,14 @@ pub fn reap(id: u64) -> Option<Value> {
                     libc::SIGKILL => "SIGKILL",
                     libc::SIGINT => "SIGINT",
                     libc::SIGHUP => "SIGHUP",
-                    _ => "SIGTERM",
+                    libc::SIGSEGV => "SIGSEGV",
+                    libc::SIGABRT => "SIGABRT",
+                    libc::SIGBUS => "SIGBUS",
+                    libc::SIGILL => "SIGILL",
+                    libc::SIGTRAP => "SIGTRAP",
+                    libc::SIGPIPE => "SIGPIPE",
+                    libc::SIGTERM => "SIGTERM",
+                    _ => "SIGUNKNOWN",
                 });
                 st.procs.remove(&id);
                 Some(json!({ "ev": "exit", "id": id, "code": code, "signal": signal }))
@@ -526,6 +546,18 @@ fn http_request(a: &Value) {
     std::thread::spawn(move || {
         let res = if url.starts_with("http://") {
             plain_request(&url, &method, &headers, &body)
+        } else if method == "GET" {
+            match curl_get(&url, &headers) {
+                Ok((status, file)) if std::fs::metadata(&file).map(|m| m.len() > LARGE).unwrap_or(false) => {
+                    return send(&tx, json!({ "ev": "res", "id": id, "status": status, "headers": {}, "file": file }));
+                }
+                Ok((status, file)) => {
+                    let data = std::fs::read(&file).unwrap_or_default();
+                    let _ = std::fs::remove_file(&file);
+                    Ok((status, json!({}), data))
+                }
+                Err(e) => Err(e),
+            }
         } else {
             curl_request(&url, &method, &headers, &body)
         };
@@ -571,6 +603,24 @@ fn plain_request(url: &str, method: &str, headers: &[(String, String)], body: &[
     Ok((status, Value::Object(hs), data))
 }
 
+/// A larger answer stays in a file: passing an update of 250 MB through JavaScript would stall Cora.
+const LARGE: u64 = 1 << 20;
+fn curl_get(url: &str, headers: &[(String, String)]) -> Result<(u16, String), String> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let file = std::env::temp_dir().join(format!("cora-get-{}-{}", std::process::id(), NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst))).to_string_lossy().into_owned();
+    let mut c = Command::new("/usr/bin/curl");
+    c.args(["-sS", "-L", "--proto", "=https", "--proto-redir", "=https", "--connect-timeout", "30", "-o", &file, "-w", "%{http_code}"]);
+    for (k, v) in headers {
+        c.arg("-H").arg(format!("{k}: {v}"));
+    }
+    let out = c.arg("--").arg(url).output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&file);
+        return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
+    }
+    Ok((String::from_utf8_lossy(&out.stdout).trim().parse().map_err(|_| "no status")?, file))
+}
+
 fn curl_request(url: &str, method: &str, headers: &[(String, String)], body: &[u8]) -> Result<(u16, Value, Vec<u8>), String> {
     let mut c = Command::new("/usr/bin/curl");
     c.args(["-sS", "-L", "-X", method, "-w", "\n%{http_code}", url]);
@@ -606,6 +656,9 @@ fn total_memory() -> u64 {
 /// Interpreter used for `process.execPath` (shebang stubs in the suites). CORA_NODE wins;
 /// otherwise the first `node` on PATH. Not used by the app itself.
 fn exec_path() -> String {
+    if !cfg!(debug_assertions) {
+        return "/usr/bin/false".into();
+    }
     if let Ok(p) = std::env::var("CORA_NODE") {
         return p;
     }

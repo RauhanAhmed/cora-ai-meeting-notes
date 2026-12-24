@@ -136,7 +136,9 @@ unsafe fn deliver(ctx: JSGlobalContextRef, json: &str, _tx: &Sender<Job>) {
     } else {
         json.to_string()
     };
-    if let Err(e) = eval(ctx, &format!("if (typeof __deliver === 'function') __deliver({msg});")) {
+    // As text for JSON.parse: read as source, a "__proto__" key from a page would mean something else.
+    let msg = serde_json::to_string(&msg).unwrap_or_default().replace('\u{2028}', "\\u2028").replace('\u{2029}', "\\u2029");
+    if let Err(e) = eval(ctx, &format!("if (typeof __deliver === 'function') __deliver(JSON.parse({msg}));")) {
         eprintln!("[js] uncaught: {e}");
     }
 }
@@ -255,6 +257,23 @@ mod host_tests {
         let _ = std::fs::remove_dir_all(&dir);
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         v["failures"][0]["error"].as_str().unwrap_or(&out).trim_start_matches('=').to_string()
+    }
+
+    #[test]
+    fn a_large_file_is_hashed_and_copied_without_passing_through_js() {
+        assert_eq!(js("const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto'); const { pipeline } = require('stream/promises'); \
+                       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cora-big-')), a = path.join(dir, 'a'), b = path.join(dir, 'b'); \
+                       await new Promise(r => require('child_process').spawn('/bin/sh', ['-c', 'head -c 60000000 /dev/zero > ' + a]).on('close', r)); \
+                       const t = Date.now(); await pipeline(fs.createReadStream(a), fs.createWriteStream(b, { mode: 0o600 })); \
+                       const h = crypto.createHash('sha256'); await pipeline(fs.createReadStream(b), h); const quick = Date.now() - t < 20000; \
+                       const out = [h.digest('hex').slice(0, 12), fs.statSync(b).size, (fs.statSync(b).mode & 0o777).toString(8), quick, fs.existsSync(a)]; fs.rmSync(dir, { recursive: true }); return out.join(' ');"),
+            "\"1dd28892ddb4 60000000 600 true true\"");
+    }
+
+    #[test]
+    fn file_errors_carry_their_code() {
+        assert_eq!(js("const fs = require('fs'); const c = f => { try { f(); return 'none'; } catch (e) { return e.code; } }; \
+                       return [c(() => fs.readFileSync('/nope/x')), c(() => fs.writeFileSync('/System/x', 'x')), c(() => fs.readFileSync('/tmp'))].join(' ');"), "\"ENOENT EPERM EISDIR\"");
     }
 
     #[test]

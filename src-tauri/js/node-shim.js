@@ -4,11 +4,14 @@
   'use strict';
   var host = global.__host;
   var builtins = {};
+  var ERRNO = { 1: 'EPERM', 2: 'ENOENT', 13: 'EACCES', 17: 'EEXIST', 20: 'ENOTDIR', 21: 'EISDIR', 28: 'ENOSPC', 30: 'EROFS', 66: 'ENOTEMPTY' };
   function call(op, args) {
     var out = JSON.parse(host(op, JSON.stringify(args || {})));
     if (out.err !== undefined) {
       var e = new Error(out.err);
-      if (/No such file|not found|no such file/i.test(out.err)) e.code = 'ENOENT';
+      var no = /\(os error (\d+)\)/.exec(out.err);
+      if (no) e.code = ERRNO[no[1]];
+      else if (/No such file|not found|no such file/i.test(out.err)) e.code = 'ENOENT';
       throw e;
     }
     return out.ok;
@@ -180,12 +183,13 @@
       if (flags === 'w') fs.writeFileSync(p, '');
       var ws = new Writable();
       ws._write = function (chunk, cb) { fs.appendFileSync(p, chunk); cb(); };
-      ws.path = p;
+      ws.path = p; ws._fresh = flags === 'w'; ws._mode = opts && opts.mode;
       return ws;
     },
     createReadStream: function (p) {
       var rs = new Readable();
-      setTimeoutShim(function () { var d = fs.readFileSync(p); if (d.length) rs.push(d); rs.push(null); }, 0);
+      rs._file = String(p);
+      setTimeoutShim(function () { if (!rs._file || rs._temp) return; var d = fs.readFileSync(p); if (d.length) rs.push(d); rs.push(null); }, 0);
       return rs;
     },
   };
@@ -222,11 +226,12 @@
       return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
     },
     createHash: function (alg) {
-      var chunks = [], h = Object.assign(new EventEmitter(), {
+      var chunks = [], whole = null, h = Object.assign(new EventEmitter(), {
+        _takeFile: function (p) { whole = call('crypto.hashFile', { alg: alg, p: p }); this.emit('finish'); },
         update: function (d) { chunks.push(typeof d === 'string' ? Buffer.from(d) : d); return this; },
         write: function (d) { this.update(d); return true; },
         end: function (d) { if (d !== undefined) this.update(d); var self = this; setTimeoutShim(function () { self.emit('finish'); }, 0); return this; },
-        digest: function (e) { return call('crypto.hash', { alg: alg, b64: toB64(Buffer.concat(chunks)) }); },
+        digest: function (e) { return whole || call('crypto.hash', { alg: alg, b64: toB64(Buffer.concat(chunks)) }); },
       });
       return h;
     },
@@ -300,7 +305,19 @@
   var streamModule = { Readable: Readable, Writable: Writable };
   streamModule.pipeline = function () {
     var args = Array.prototype.slice.call(arguments), cb = typeof args[args.length - 1] === 'function' ? args.pop() : null;
-    var src = args[0];
+    var src = args[0], to = args[1];
+    // A download or a file on its way to one place (an update): the bytes stay in Rust.
+    if (args.length === 2 && src._file && (to._takeFile || to._fresh)) {
+      var file = src._file; src._file = null;
+      setTimeoutShim(function () {
+        try {
+          if (to._takeFile) to._takeFile(file);
+          else { if (src._temp) fs.renameSync(file, to.path); else fs.cpSync(file, to.path); if (to._mode !== undefined) fs.chmodSync(to.path, to._mode); }
+          if (cb) cb(null);
+        } catch (e) { if (cb) cb(e); }
+      }, 0);
+      return to;
+    }
     for (var i = 1; i < args.length; i++) src = src.pipe ? src.pipe(args[i]) : src;
     var last = args[args.length - 1];
     last.on('finish', function () { cb && cb(null); });
@@ -573,6 +590,15 @@
         var chunks = [];
         res.on('data', function (c) { chunks.push(typeof c === 'string' ? Buffer.from(c) : c); });
         res.on('end', function () {
+          var ok = res.statusCode >= 200 && res.statusCode < 300;
+          if (res._file) {   // large: left in a file, see http.request in host.rs
+            var from = fs.createReadStream(res._file); from._temp = true;
+            var bytes = function () { var b = fs.readFileSync(res._file); fs.rmSync(res._file); return b; };
+            if (!ok) fs.rmSync(res._file);
+            resolve({ ok: ok, status: res.statusCode, headers: new Headers(res.headers), body: ok ? from : null,
+              text: async function () { return utf8String(bytes()); }, json: async function () { return JSON.parse(utf8String(bytes())); }, arrayBuffer: async function () { return Uint8Array.from(bytes()).buffer; } });
+            return;
+          }
           var body = Buffer.concat(chunks);
           resolve({
             ok: res.statusCode >= 200 && res.statusCode < 300,
@@ -617,8 +643,8 @@
       if (rq) {
         delete pendingReq[msg.id];
         var inc = new IncomingMessage();
-        inc.statusCode = msg.status; inc.headers = msg.headers || {};
-        var body = bufFromB64(msg.b64);
+        inc.statusCode = msg.status; inc.headers = msg.headers || {}; inc._file = msg.file;
+        var body = bufFromB64(msg.b64 || '');
         rq.emit('response', inc);
         inc.emit('data', (inc._enc === 'utf8' || inc._enc === 'utf-8') ? utf8String(body) : body);
         inc.emit('end');

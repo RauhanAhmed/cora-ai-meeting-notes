@@ -32,6 +32,20 @@ pub fn tell(mut msg: Value) {
         e.deliver(msg);
     }
 }
+/// macOS is going down, or Cora was told to end: main.js finishes the recording, then exits. If it
+/// has not within half a minute it never will, and Cora must not hold up the logout.
+pub fn shut_down() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let limit = std::time::Duration::from_secs(if ENGINE.get().is_some() { 30 } else { 0 });
+        std::thread::spawn(move || {
+            std::thread::sleep(limit);
+            eprintln!("[Cora] did not finish in time; ending");
+            unsafe { libc::_exit(1) }
+        });
+    });
+    tell(json!({ "type": "shutdown" }));
+}
 fn app() -> &'static AppHandle {
     APP.get().expect("the app has started")
 }
@@ -50,6 +64,10 @@ fn id_of(label: &str) -> u64 {
 /// Every channel of preload.js. main.js checks the sender's address before it does anything.
 #[tauri::command]
 pub async fn cora_invoke(window: WebviewWindow, channel: String, args: Vec<Value>) -> Answer {
+    // Only what preload.js offers, as if ipcRenderer were out of the page's reach.
+    if !channel.bytes().all(|b| b.is_ascii_lowercase() || b == b'-') || !PRELOAD_JS.contains(&format!("invoke('{channel}'")) {
+        return Err("not something a page may ask".into());
+    }
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let rid = NEXT.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let (tx, rx) = tokio::sync::oneshot::channel();

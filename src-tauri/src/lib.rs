@@ -14,8 +14,9 @@ use tauri::{Manager, RunEvent};
 /// The identity used while this shell is tested beside the released app: own port and data.
 const TEST_IDENTITY: &str = "ai.cora.lite";
 
+/// An app bundle only ever runs the code inside it; a plain `cargo run` uses the checkout.
 fn code_root(resources: Option<&Path>) -> PathBuf {
-    match resources.map(|r| r.join("app")).filter(|r| r.join("src/main.js").is_file()) {
+    match resources.map(|r| r.join("app")) {
         Some(root) => root,
         None => Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf(),
     }
@@ -40,7 +41,7 @@ fn watch_signals() {
     std::thread::spawn(move || {
         let mut b = [0u8; 1];
         while unsafe { libc::read(fds[0], b.as_mut_ptr().cast(), 1) } > 0 {
-            ui::tell(json!({ "type": "shutdown" }));
+            ui::shut_down();
         }
     });
 }
@@ -69,7 +70,7 @@ pub fn run() {
             app.add_capability(CapabilityBuilder::new("cora-pages").windows(["main-*", "panel-*"])
                 .remote(format!("{dashboard}*")).remote(format!("{}*", ui::PAGES))
                 .permission("allow-cora-invoke").permission("allow-cora-drag"))?;
-            let user_data = std::env::var_os("CORA_USER_DATA").map(PathBuf::from).unwrap_or(app.path().app_data_dir()?);
+            let user_data = std::env::var_os("CORA_USER_DATA").map(PathBuf::from).unwrap_or(app.path().data_dir()?.join(&info.name)); // where the Electron app keeps it
             std::fs::create_dir_all(&user_data)?;
             let _ = ui::UI_DIR.set(root.join("src/ui"));
             let _ = ui::DASHBOARD.set(dashboard);
@@ -80,7 +81,7 @@ pub fn run() {
                 "downloads": app.path().download_dir()?, "home": home, "uiDir": root.join("src/ui"),
                 "systemVersion": mac::sysctl_string(c"kern.osproductversion"), "translated": mac::translated(),
                 "openedAtLogin": mac::opened_at_login(),
-                "env": std::env::vars().collect::<std::collections::HashMap<_, _>>(),
+                "env": std::env::vars_os().filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))).collect::<std::collections::HashMap<_, _>>(),
             }));
             mac::watch_system();
             mac::start_notifications();

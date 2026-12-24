@@ -273,7 +273,7 @@ pub fn watch_system() {
     unsafe {
         on(NSWorkspaceWillPowerOffNotification, || {
             POWER_OFF.store(true, Ordering::SeqCst);
-            tell(json!({ "type": "shutdown" }));
+            crate::ui::shut_down();
         });
         on(NSWorkspaceDidWakeNotification, || tell(json!({ "type": "resume" })));
     }
