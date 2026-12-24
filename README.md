@@ -173,7 +173,7 @@ it. See [Contributing](#contributing).
 
 - macOS 14+ on Apple Silicon (M1 or later) or Intel (with AVX2: any Mac that runs macOS 14). On Intel,
   local notes are very slow (connect any AI provider instead), and local Hinglish live captions and Local · Thorough are missing: [docs/INTEL.md](docs/INTEL.md).
-- 16 GB+ recommended for fully local processing; on smaller Macs Cora recommends cloud processing, and
+- 16 GB+ recommended for fully local processing; on smaller Macs Cora suggests cloud processing once you connect an AI provider, and
   never sends anything to the cloud without your explicit choice.
 
 ## Install
@@ -255,7 +255,8 @@ SQLite database.
 ## Architecture
 
 ```
-src/main.js            Electron: tray, windows, IPC, capture/recording state machine
+src/main.js            tray, windows, IPC, capture/recording state machine
+src-tauri/             the app's Rust shell: runs src/main.js, windows and macOS calls
 src/main/              paths.js (code vs data), api-client.js (token, server handshake), security.js
 src/ui/web/js/         dashboard UI — ordered classic scripts, one feature per file (see index.html)
 capture/, bin/         Swift helpers: dual-track capture, mic activity, active speaker, OCR

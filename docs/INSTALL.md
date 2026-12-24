@@ -94,4 +94,7 @@ To uninstall, delete the app; delete the data folder too if you want your meetin
 ```bash
 make setup
 make app      # -> dist/Cora-AI-Meeting-Notes-<version>-arm64.dmg, or -x86_64.DMG on Intel
+make release  # both, for a release: docs/INTEL.md
 ```
+
+Building needs the Xcode Command Line Tools and Rust; `make setup` checks for both.

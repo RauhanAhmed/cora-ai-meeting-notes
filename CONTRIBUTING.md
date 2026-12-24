@@ -20,7 +20,8 @@ To run a dev copy next to an everyday install, with throwaway data, see
 
 | Area | Where | Notes |
 |---|---|---|
-| Electron shell | `src/main.js`, `src/main/` | tray, windows, capture state machine; `security.js` gates IPC |
+| App code | `src/main.js`, `src/main/` | tray, windows, capture state machine; `security.js` gates IPC |
+| App shell | `src-tauri/` | Rust (Tauri): runs `src/main.js` unchanged; `js/` stands in for the Electron and Node parts it uses |
 | Dashboard UI | `src/ui/web/js/*.js` | classic scripts sharing one scope, loaded in `index.html` order |
 | Local API | `python/api/` | add endpoints in `routes/<area>.py` with `@route(...)` |
 | Pipeline | `python/pipeline/` | `runner.py` orchestrates audio → transcript → speakers → notes |

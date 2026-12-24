@@ -23,12 +23,14 @@ for tool in ffmpeg node uv; do
   fi
 done
 
+# The app's shell is Rust (make app); on Intel, so is a Python package without a wheel.
+command -v cargo >/dev/null || { say "Installing rust"; brew install rust; }
+
 say "Installing Python dependencies (uv, from uv.lock)"
 if [[ "$(uname -m)" == "arm64" ]]; then
   uv sync --frozen --all-extras
 else
   # cryptography has no Intel wheel; build it against our own OpenSSL, as the app does.
-  command -v cargo >/dev/null || { say "Installing rust"; brew install rust; }
   ./scripts/build-openssl.sh
   OPENSSL_DIR="$PWD/build/x64/openssl" OPENSSL_STATIC=1 uv sync --frozen --all-extras
 fi

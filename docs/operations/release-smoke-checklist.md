@@ -4,6 +4,18 @@ Manual checks run on real hardware before a release. Each section names what it 
 build it needs (`make build-native` for the native helpers, `make dev` or an installed build for
 the app).
 
+## Both chips
+
+On an Intel Mac **and** an Apple Silicon Mac, each with the image built for it (`make release`):
+
+- [ ] `scripts/install.sh --version vX.Y.Z` picks the right image, checks its SHA-256, installs, and
+      downloads the speech model.
+- [ ] `file "/Applications/Cora AI Meeting Notes.app/Contents/MacOS/Cora AI Meeting Notes"` names this Mac's chip.
+- [ ] The app opens, permissions are asked once, a one-minute recording gets a transcript and quick notes
+      with no AI provider connected.
+- [ ] A snip taken during the call is in the notes with its time.
+- [ ] Update from the previous release: permissions are not asked again.
+
 ## Microphone
 
 Covers the Microphone selector (docs/specs/microphone-selector.md) and the in-helper reconnect

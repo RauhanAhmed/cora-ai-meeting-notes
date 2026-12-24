@@ -10,14 +10,24 @@ runs the models, because MLX only supports Apple Silicon.
 | Multilingual live captions on this Mac, with Hindi | yes, 16 GB+ | yes, 16 GB+ (about two thirds of a core) |
 | Hinglish live captions on this Mac | yes, 16 GB+ | no (MLX only) |
 | Local · Thorough | yes | no; Local · Light or Cloud |
-| Recommended mode | by memory | Cloud, with whichever provider you connect |
+| Mode chosen for you | this Mac until you connect an AI provider; then by memory | this Mac until you connect an AI provider; then Cloud |
 
 `python/pipeline/local_engine.py` is the only place that decides which engine a model needs. A saved model
 that cannot run on this chip (a restored backup, Migration Assistant) falls back to the default.
 
 ## Building
 
-`make setup`, `make dev` and `make app` build for the Mac they run on. On Intel, `scripts/build-app.sh`
+The app is a small Rust shell ([Tauri](https://tauri.app), `src-tauri/`) around the JavaScript in `src/` and the
+Python in `python/`. `make app` builds it for the Mac it runs on, `scripts/build-app.sh --arch arm64|x64` for a
+given chip, and `make release` for both:
+
+| Built on | Apple Silicon app | Intel app |
+|---|---|---|
+| Apple Silicon Mac with Rosetta | built and started | built and started, through Rosetta |
+| Intel Mac | put together, **never started**: try it on an M-series Mac first | built and started |
+
+`make dev` runs the same code in Electron, which starts faster while working on it; `scripts/build-app.sh
+--electron` packages that shell. On Intel, `scripts/build-app.sh`
 compiles a few parts that have no usable Intel download: `cryptography` (with a static OpenSSL), and
 `llama.cpp` and `transcribe.cpp`, whose published Intel builds leave out AVX2 and run about four times
 slower. The compiler targets AVX2, FMA and F16C, never the build machine's own newer instructions, so the

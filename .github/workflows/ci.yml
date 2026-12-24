@@ -45,6 +45,32 @@ jobs:
           uv run pytest -m "not mlx"
           npm run --silent test:js
 
+  # The app people download, built and started on each chip. The images are kept a few days for trying out.
+  app:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-14, chip: arm64 }
+          - { os: macos-15-intel, chip: x64 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: command -v cargo >/dev/null || brew install rust
+      - run: ./scripts/build-app.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cora-${{ matrix.chip }}
+          path: |
+            dist/*.dmg
+            dist/*.DMG
+            dist/*.sha256
+          retention-days: 5
+
   secrets:
     runs-on: ubuntu-latest
     steps:
