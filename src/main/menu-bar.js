@@ -10,6 +10,9 @@
 //              the Electron binary as a login item)
 //   settings   { get(key) -> value (throws when unreadable), set(key, value) }
 //   notify     ({ title, body }) -> void
+//   rest       (win) -> void, called once the window has been hidden for restAfterMs: main may
+//              close it for good to free its memory (about 270 MB); showWindow() then
+//              returns false and main makes a new one
 //
 // Settings keys: open_at_login (the user's choice; unset = first run) and
 // menu_bar_notice_shown (the one-time "still running" notice was shown).
@@ -17,7 +20,9 @@
 const NOTICE_TEXT = 'Cora is still running in the menu bar and will offer to record calls.'
   + ' Quit it from the menu bar icon.';
 
-function createMenuBar({ dock = null, loginItems = null, settings, notify, log = () => {} }) {
+function createMenuBar({ dock = null, loginItems = null, settings, notify, log = () => {},
+  rest = null, restAfterMs = 5 * 60000, clock = { setTimeout, clearTimeout } }) {
+  let restTimer = null;
   let fullQuit = false;
   let win = null;
   let noticeShown = false;   // shown (or found already shown) this run
@@ -47,12 +52,14 @@ function createMenuBar({ dock = null, loginItems = null, settings, notify, log =
   // The Dock icon shows only while the main window is visible.
   function attachWindow(window) {
     win = window;
-    win.on('show', () => { if (dock) dock.show(); });
+    win.on('show', () => { clock.clearTimeout(restTimer); if (dock) dock.show(); });
     win.on('hide', () => {
+      clock.clearTimeout(restTimer);
+      if (rest && !fullQuit) restTimer = clock.setTimeout(() => { if (win === window && hasWindow() && !win.isVisible()) rest(win); }, restAfterMs);
       if (dock && !fullQuit) dock.hide();
       if (!fullQuit) showNoticeOnce();
     });
-    win.on('closed', () => { if (win === window) win = null; });
+    win.on('closed', () => { if (win === window) { win = null; clock.clearTimeout(restTimer); } });
   }
 
   function hasWindow() { return Boolean(win && !win.isDestroyed()); }

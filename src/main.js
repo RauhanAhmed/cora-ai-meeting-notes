@@ -363,6 +363,9 @@ function createFloaterWindow() {
 
   floaterWindow.loadFile(path.join(__dirname, 'ui', 'floater.html'));
 
+  // It exists only during a recording: catch it up once its page is there.
+  floaterWindow.webContents.once('did-finish-load', () => sendFloaterState());
+
   floaterWindow.on('closed', () => {
     floaterWindow = null;
   });
@@ -421,7 +424,7 @@ function showCallPrompt(call) {
 }
 
 function hideCallPrompt() {
-  if (callPromptWindow && !callPromptWindow.isDestroyed()) callPromptWindow.hide();
+  if (callPromptWindow && !callPromptWindow.isDestroyed()) callPromptWindow.destroy();
 }
 
 // Every OS notification Cora shows is also persisted server-side (table:
@@ -459,8 +462,24 @@ const menuBar = createMenuBar({
     set: (key, value) => postJson('/api/settings', { key, value }),
   },
   notify: (opts) => notify({ ...opts, icon: ICON_PATH }),
+  rest: restMainWindow,
+  restAfterMs: Number(process.env.CORA_REST_AFTER_MS) || undefined,
   log: (msg) => console.log(`[Cora menu bar] ${msg}`),
 });
+
+// Hidden for a while: give its memory back, unless something typed would be lost.
+// Opening Cora again makes a new window on the page that was open.
+let restedPage = '';
+async function restMainWindow(win) {
+  try {
+    const [busy, page] = await win.webContents.executeJavaScript(`[
+      hasUnsavedTyping() || Boolean(document.querySelector('.timeline-turn.editing')) || [...document.querySelectorAll('audio')].some((a) => !a.paused),
+      typeof shell === 'object' && shell.page ? new URLSearchParams({ page: shell.page, ...shell.params }).toString() : '']`);
+    if (busy || win.isDestroyed() || win.isVisible()) return;
+    restedPage = page;
+    win.destroy();
+  } catch (err) { console.warn('[Cora window] kept:', err && err.message); }
+}
 
 // Show the main window (and the Dock icon), creating it if it is gone.
 function openMainWindow() {
@@ -476,6 +495,17 @@ function rendererState(s = recording.state()) {
   if (s.phase === 'recording' || s.phase === 'paused') return s.phase;
   if (s.finishing.length || processingQueue.busy()) return 'processing';
   return 'idle';
+}
+
+// All of it each time, so the bar can never show "Muted" for a recording that
+// is capturing the mic, or miss what happened while its page was loading.
+function sendFloaterState() {
+  if (!floaterWindow || floaterWindow.isDestroyed()) return;
+  const s = recording.state();
+  floaterWindow.webContents.send('recording-state', rendererState(s));
+  floaterWindow.webContents.send('recording-info', { id: s.recordingId, started_at: s.startedAt });
+  floaterWindow.webContents.send('mic-mute-state', s.muted);
+  floaterWindow.webContents.send('mic-device', s.micDevice);
 }
 
 let publishedState = null;
@@ -504,16 +534,11 @@ function publishState() {
     if (floaterWindow && !floaterWindow.isDestroyed()) {
       if (floaterHiddenFor) floaterWindow.hide();
       else if (!floaterWindow.isVisible()) floaterWindow.showInactive();
-      if (changed) floaterWindow.webContents.send('recording-state', state);
-      floaterWindow.webContents.send('recording-info', { id: s.recordingId, started_at: s.startedAt });
-      // Every state change carries mute, so the floater can never show
-      // "Muted" for a recording that is capturing the mic.
-      floaterWindow.webContents.send('mic-mute-state', s.muted);
-      floaterWindow.webContents.send('mic-device', s.micDevice);
+      sendFloaterState();
     }
   } else {
     floaterHiddenFor = null;   // hidden for one recording only
-    if (floaterWindow && !floaterWindow.isDestroyed() && floaterWindow.isVisible()) floaterWindow.hide();
+    if (floaterWindow && !floaterWindow.isDestroyed()) floaterWindow.destroy();   // a hidden page still costs memory
   }
 
   if (tray) updateTrayMenu();
@@ -848,7 +873,9 @@ function takeMeetingScreenshot(recId, targetDir) {
 function loadShellPage(win) {
   const onboardingComplete = async () => Boolean(JSON.parse(await fetchJson('/api/onboarding/status')).complete);
   resolveShellUrl(DASHBOARD_URL, fetchSetting, onboardingComplete).then((url) => {
-    if (win && !win.isDestroyed()) win.loadURL(url);
+    const page = restedPage;
+    restedPage = '';
+    if (win && !win.isDestroyed()) win.loadURL(page && url.endsWith('/v2/') ? `${url}#${page}` : url);
   });
 }
 
@@ -1016,6 +1043,9 @@ const callDetection = createCallDetection({
 
 handleTrusted('call-prompt-action', (_event, action) => callDetection.promptAction(action));
 
+// No window is the normal state in the menu bar; only Quit Cora quits.
+app.on('window-all-closed', () => {});
+
 app.whenReady().then(async () => {
   refreshMicDevices();
   // Launched by the login item: start in the menu bar, no window or Dock icon.
@@ -1058,9 +1088,8 @@ app.whenReady().then(async () => {
   refreshSelfName();
   recordAppStarted().catch((err) => console.warn('[Cora usage] app_started not recorded:', err && err.message));
 
-  createWindow({ show: !startHidden });
+  if (!startHidden) createWindow();   // else the first time Cora is opened
   if (!startHidden) askForMissingPermissions();
-  createFloaterWindow();
   menuBar.ensureLoginItemDefault();
 
   const { nativeImage } = require('electron');
