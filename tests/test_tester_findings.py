@@ -70,3 +70,16 @@ def test_an_empty_search_hands_over_nothing(monkeypatch):
     search = getattr(mcp_server.cora_search_meetings, "fn", mcp_server.cora_search_meetings)
     with pytest.raises(mcp_server.Unavailable):
         search("   ")
+
+
+def test_a_recording_stopped_before_it_had_a_file_does_not_stay_on_processing(monkeypatch, tmp_path):
+    import db
+    import voice_memo_pipeline as vmp
+    monkeypatch.setattr(vmp, "INBOX", tmp_path)
+    monkeypatch.setattr(vmp, "ensure_layout", lambda: {})
+    db.init_db()
+    name = "meeting_2026-12-24T14-34-46-558Z"
+    db.create_pending_recording(name, name, dt.datetime.now(dt.timezone.utc).isoformat(), "processing")
+    assert vmp.archive_recording(name) == vmp.EXIT_NO_INPUT
+    row = db.get_recording(name)
+    assert row["status"] == "failed" and "before any sound" in row["metadata"]["processing_failure"]["message"]
