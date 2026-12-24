@@ -149,3 +149,18 @@ def test_with_no_provider_connected_a_cloud_profile_runs_on_this_mac(monkeypatch
     assert processing.resolve({"mode": "cloud", "provider": "gemini", "transcription": "gemini"})["provider"] == "gemini"  # asked for by name
     presets["gemini"]["configured"] = True
     assert processing.resolve()["provider"] == "gemini" and not processing.notes_are_quick()
+
+
+def test_a_hindi_line_is_labelled_hindi(fake_text, fake_transcriber):
+    import shutil
+
+    import paths
+    from pipeline.runner import process_recording_local
+    if not shutil.which("ffmpeg"):
+        pytest.skip("needs ffmpeg")
+    folder = paths.RECORDINGS_DIR / "two-languages"
+    folder.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=duration=6", "-ac", "1", str(folder / "audio.m4a")], check=True)
+    fake_transcriber.segments = [{"start": 0.0, "end": 2.0, "text": "Hello there."}, {"start": 2.5, "end": 5.0, "text": "कल की बैठक में सभी लोग आएं।"}]
+    lines = process_recording_local(folder)["diarization"]["segments"]
+    assert [s["language"] for s in lines] == ["en", "hi"]
