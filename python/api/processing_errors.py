@@ -19,6 +19,7 @@ response body can reach the queue or the UI.
 """
 from __future__ import annotations
 
+import errno
 from typing import Any
 
 from pipeline import errors
@@ -68,6 +69,10 @@ def _typed(exc: BaseException) -> errors.ProcessingError | None:
         return errors.MissingDependencyError(getattr(exc, "name", None) or "")
     if type(exc).__name__ == "DefaultCredentialsError":  # google.auth: no Gemini credentials
         return errors.ProviderNotConfiguredError("gemini")
+    if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
+        return errors.ProcessingError("This Mac's disk is full. Free some space, then process the meeting again.")
+    if isinstance(exc, PermissionError):
+        return errors.ProcessingError("Cora may not write to its own folder. Check the folder's permissions, then try again.")
     return errors.from_provider(exc, None)
 
 

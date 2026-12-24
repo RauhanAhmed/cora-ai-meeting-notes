@@ -28,9 +28,12 @@ for _brew_bin in ("/opt/homebrew/bin", "/usr/local/bin"):
         os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + _brew_bin
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import db_safety  # noqa: E402
+import paths  # noqa: E402
+
+_repaired = db_safety.repair_at_start(paths.DB_PATH)  # before db, which opens it as it is imported
 import credentials  # noqa: E402
 import db  # noqa: E402
-import paths  # noqa: E402
 from api.auth import LOOPBACK_HOSTS, init_api_token  # noqa: E402
 from api.core import STATIC  # noqa: E402
 from api.http import Handler  # noqa: E402,F401  (re-exported for tests/tools)
@@ -50,6 +53,13 @@ def main() -> None:
     init_api_token()
     STATIC.mkdir(parents=True, exist_ok=True)
     credentials._sanitize_db()
+    if _repaired:
+        print(f"[Cora] the database was damaged and set aside: {_repaired}", flush=True)
+        db.log_notification("Cora repaired its database", "The meeting list could not be read, so Cora " + (
+            "put back its last daily copy. Meetings made since then may be missing from the list." if _repaired == "restored" else
+            "started a new one.") + " Every recording is still in your Cora folder, and the damaged file was kept beside it.", "warning")
+    for left in paths.RECORDINGS_DIR.glob("*/.pipeline_progress.json"):  # of a run that ended with the last service
+        left.unlink(missing_ok=True)
     ended = db.end_unreadable_recordings(paths.INBOX_DIR)
     if ended:
         print(f"[Cora] {ended} recording(s) without readable audio marked as failed", flush=True)
@@ -105,6 +115,10 @@ def _daily_hooks() -> None:
             plugin_host.run_daily_if_due()
         except Exception as e:  # noqa: BLE001 - never stops the server
             print(f"[plugins] daily hook failed: {type(e).__name__}", flush=True)
+        try:
+            db_safety.copy_if_due(paths.DB_PATH)
+        except Exception as e:  # noqa: BLE001 - a full disk must not stop anything
+            print(f"[Cora] daily database copy failed: {type(e).__name__}", flush=True)
         time.sleep(3600)
 
 

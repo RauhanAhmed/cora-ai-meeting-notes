@@ -9,7 +9,8 @@ from pathlib import Path
 import active_runs
 import ai_trace
 import db
-from paths import INBOX_DIR, RECORDINGS_DIR
+import db_safety
+from paths import DB_PATH, INBOX_DIR, RECORDINGS_DIR
 
 # Counts and timings without content, sent or waiting to be sent; and what was approved to leave this Mac.
 KEPT = {"usage_events", "outbox_audit"}
@@ -48,5 +49,6 @@ def delete_meeting(recording_id: str, trash: Path | None = None) -> None:
         conn.execute("DELETE FROM recordings WHERE id = ?", (recording_id,))
         conn.commit()
     ai_trace.forget_recording(ids)
+    db_safety.forget_copies(DB_PATH)
     for live in ids[1:]:
         shutil.rmtree(INBOX_DIR / f"{live}_screenshots", ignore_errors=True)
