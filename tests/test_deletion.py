@@ -93,3 +93,18 @@ def test_a_busy_database_does_not_stop_the_deletion(tmp_path, monkeypatch, capsy
     monkeypatch.setattr(db_safety, "erase_leftovers", lambda _path: False)
     deletion.delete_meeting("del-locked", trash=tmp_path)
     assert db.get_recording("del-locked") is None
+
+
+def test_the_recorders_originals_go_too_and_nothing_else_does(tmp_path):
+    paths.INBOX_DIR.mkdir(parents=True, exist_ok=True)
+    mine, part, other = "meeting_2026-12-25T10-00-00-000Z", "meeting_2026-12-25T11-00-00-000Z", "meeting_2026-12-25T12-00-00-000Z"
+    memo = tmp_path / "memo.m4a"
+    dropped = paths.INBOX_DIR / "call.m4a"
+    gone = [paths.INBOX_DIR / n for n in (f"{mine}.mov", f"{mine}_speakers.json", f".{mine}.mov.corrupted", f"{part}.mov")] + [dropped]
+    kept = [paths.INBOX_DIR / f"{other}.mov", paths.INBOX_DIR / "call_2.m4a", memo]
+    for path in gone + kept:
+        path.write_text("audio")
+    make("del-orig", live_recording_id=mine, source_file=str(memo), merged_live_ids=[part], merged_sources=[str(dropped)])
+    deletion.delete_meeting("del-orig", trash=tmp_path / "trash")
+    assert [p for p in gone if p.exists()] == [] and all(p.exists() for p in kept)
+    assert sorted(p.name for p in (tmp_path / "trash" / "Cora del-orig" / "original").iterdir()) == sorted(p.name for p in gone)

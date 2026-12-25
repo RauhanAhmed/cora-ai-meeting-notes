@@ -4,7 +4,7 @@
 
 - **Snips are part of the notes.** Parts of the screen you capture during a call now show in the meeting's Notes with their time, go into exports and MCP, and their text is given to the summary at the moment you took it. Before, the summary never saw them. A snip taken just before Stop, or while paused, is kept. You can delete one. Pictures never leave your Mac.
 - **Continue recording** is a button on every finished meeting: what you record next is added to its transcript and notes. If the added part cannot be processed, the meeting says so and offers another try.
-- **Delete a meeting** from its menu: files go to the Trash, and Cora removes everything it stored about it. The text is overwritten in the database files too, not only unlisted.
+- **Delete a meeting** from its menu: files go to the Trash, the recorder's original audio with them, and Cora removes everything it stored about it. The text is overwritten in the database files too, not only unlisted.
 - Click a time in the transcript to hear it.
 - Hindi lines are labelled Hindi for Claude and other MCP clients; every line used to say English.
 - **The meeting list loads in half the time**, and Cora's window opens sooner. The list is asked for every few seconds while a call is processed, so this saves battery too.

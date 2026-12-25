@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 import shutil
 import sqlite3
 from pathlib import Path
@@ -24,6 +25,30 @@ def _forget(conn: sqlite3.Connection, ids: list[str]) -> None:
             conn.execute(f'DELETE FROM "{table}" WHERE recording_id IN ({marks})', ids)
 
 
+def _move(source: Path, folder: Path) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / source.name
+    if target.exists():
+        target = folder / f"{dt.datetime.now():%H%M%S%f} {source.name}"
+    shutil.move(str(source), str(target))
+
+
+def _left_in_inbox(recording_id: str, metadata: dict) -> list[Path]:
+    """What the recorder wrote for this meeting, and for any audio added to it: archiving copies the
+    original out of the inbox, so it is still there."""
+    inbox = INBOX_DIR.resolve()
+    found = set()
+    for source in [metadata.get("source_file"), *metadata.get("merged_sources", [])]:
+        path = Path(source) if source else None
+        if path and path.parent.resolve() == inbox:   # never a Voice Memo or other file of the user's
+            found.add(path)
+    for live in [recording_id, metadata.get("live_recording_id"), *metadata.get("merged_live_ids", [])]:
+        if live and re.fullmatch(r"meeting_[0-9TZ-]+", live):   # the recorder's own names, safe to match on
+            for pattern in (f"{live}.*", f"{live}_*", f".{live}.*"):
+                found.update(INBOX_DIR.glob(pattern))
+    return sorted(path for path in found if path.exists())
+
+
 def delete_meeting(recording_id: str, trash: Path | None = None) -> None:
     rec = db.get_recording(recording_id)
     if not rec:
@@ -38,13 +63,15 @@ def delete_meeting(recording_id: str, trash: Path | None = None) -> None:
     folder = (RECORDINGS_DIR / recording_id).resolve()
     if folder.parent != RECORDINGS_DIR.resolve():
         raise ValueError("Invalid recording id")
+    trash = trash or Path.home() / ".Trash"
+    target = trash / f"Cora {recording_id}"
+    if target.exists():
+        target = trash / f"Cora {recording_id} {dt.datetime.now():%H%M%S%f}"
     if folder.is_dir():
-        trash = trash or Path.home() / ".Trash"
         trash.mkdir(exist_ok=True)
-        target = trash / f"Cora {recording_id}"
-        if target.exists():
-            target = trash / f"Cora {recording_id} {dt.datetime.now():%H%M%S%f}"
         shutil.move(str(folder), str(target))   # first: if this fails, nothing is lost
+    for source in _left_in_inbox(recording_id, metadata):
+        _move(source, target / "original")
     ids = [i for i in (recording_id, metadata.get("live_recording_id")) if i]
     with db.get_db() as conn:
         _forget(conn, ids)
@@ -54,5 +81,3 @@ def delete_meeting(recording_id: str, trash: Path | None = None) -> None:
     for path in (DB_PATH, ai_trace.TRACE_DB):   # before the copy below, which would take leftovers with it
         db_safety.erase_leftovers(path)
     db_safety.forget_copies(DB_PATH)
-    for live in ids[1:]:
-        shutil.rmtree(INBOX_DIR / f"{live}_screenshots", ignore_errors=True)

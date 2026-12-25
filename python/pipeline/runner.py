@@ -521,6 +521,11 @@ def _process_recording_local_inner(folder: Path, audio_file: Path, profile: dict
         parent_meta.pop("continuation_child_id", None)
         for child_id in (folder.name, (metadata or {}).get("live_recording_id")):   # an earlier try that failed
             parent_meta.get("continuation_failures", {}).pop(child_id, None)
+        # Where this part's original files are, so deleting the meeting finds them.
+        for key, value in (("merged_live_ids", (metadata or {}).get("live_recording_id")),
+                           ("merged_sources", (metadata or {}).get("source_file"))):
+            if value:
+                parent_meta[key] = [*parent_meta.get(key, []), value]
         (parent_folder / "metadata.json").write_text(json.dumps(parent_meta, indent=2) + "\n")
 
         db.update_recording_data(parent_folder.name, "diarization", diarization_payload)
