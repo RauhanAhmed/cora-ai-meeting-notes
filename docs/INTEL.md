@@ -24,7 +24,7 @@ given chip, and `make release` for both:
 | Built on | Apple Silicon app | Intel app |
 |---|---|---|
 | Apple Silicon Mac with Rosetta | built and started | built and started, through Rosetta |
-| Intel Mac | put together, **never started**: try it on an M-series Mac first | built and started |
+| Intel Mac | put together, then run by hand on one M-series Mac | built and started |
 
 `make dev` runs the same code in Electron, which starts faster while working on it; `scripts/build-app.sh
 --electron` packages that shell. On Intel, `scripts/build-app.sh`
