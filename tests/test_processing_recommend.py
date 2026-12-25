@@ -62,6 +62,7 @@ def test_hardware_reports_the_same_recommendation(monkeypatch):
 
 @pytest.mark.parametrize("gb, mode", [(8, "cloud"), (64, "local_thorough"), (18, "local_light")])
 def test_a_team_build_defaults_to_the_recommendation(monkeypatch, gb, mode):
+    monkeypatch.setattr("credentials.get_public_status", lambda: {"presets": {"gemini": {"configured": True}}})  # not this machine's keys
     db.init_db()
     monkeypatch.setattr(db, "get_setting", lambda key, default=None: default)
     monkeypatch.setattr(processing, "_config", lambda: {"default_processing_mode": "recommended"})
@@ -70,6 +71,7 @@ def test_a_team_build_defaults_to_the_recommendation(monkeypatch, gb, mode):
 
 
 def test_the_processing_api_carries_the_recommendation(monkeypatch):
+    monkeypatch.setattr("credentials.get_public_status", lambda: {"presets": {"gemini": {"configured": True}}})  # not this machine's keys
     from api.routes import settings as routes
     monkeypatch.setattr(processing, "hardware", lambda: hw(8))
 

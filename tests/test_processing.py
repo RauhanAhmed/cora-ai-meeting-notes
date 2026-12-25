@@ -17,6 +17,7 @@ def isolate(monkeypatch):
 
 
 def test_mode_defaults_and_overrides_do_not_mutate_preferences(monkeypatch):
+    monkeypatch.setattr("credentials.get_public_status", lambda: {"presets": {"gemini": {"configured": True}}})  # not this machine's keys
     monkeypatch.setattr(processing, 'preferences', lambda: processing.validate({'mode': 'cloud'}))
     assert processing.resolve()['transcription'] == 'gemini'
     selected = processing.resolve({'mode': 'local_thorough', 'template': 'technical_review'})
