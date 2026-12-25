@@ -184,7 +184,7 @@ test('real adapter: speaker-watch is told when the audio file starts', async () 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cora-anchor-'));
   const got = path.join(dir, 'anchor.txt');
   const captureBin = stubBin(dir, 'dual-capture', 'console.log("Session timeline anchored by Mic track."); setTimeout(() => {}, 5000);');
-  const speakerWatchBin = stubBin(dir, 'speaker-watch', `process.stdin.once("data", (d) => require("fs").writeFileSync(${JSON.stringify(got)}, d)); setTimeout(() => {}, 5000);`);
+  const speakerWatchBin = stubBin(dir, 'speaker-watch', `process.stdin.once("data", (d) => require("fs").writeFileSync(require("path").join(__dirname, "anchor.txt"), d)); setTimeout(() => {}, 5000);`);
   const before = Date.now() / 1000;
   const helper = createCaptureHelperFactory({ captureBin, speakerWatchBin }, { inboxDir: dir, logsDir: dir }, { exitTimeoutMs: 200 })({ recordingId: 'meeting_anchor' });
   for (let i = 0; i < 100 && !(fs.existsSync(got) && fs.readFileSync(got, 'utf8')); i++) await new Promise((r) => setTimeout(r, 50));
